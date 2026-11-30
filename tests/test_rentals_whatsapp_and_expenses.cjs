@@ -453,4 +453,34 @@ assert(brandNewRemote, 'New remote rental must be merged into local state');
 
 console.log('✓ Test 7: pullRemote two-way sync merges updates, ignores deletions, and pulls new rentals perfectly');
 
+// ==========================================
+// TEST 8: Dynamic Equipment Catalog Deletion Persistence & Simplified Booking UI
+// ==========================================
+console.log('--- Test 8: Permanent catalog deletion and simplified booking UI ---');
+vm.runInContext(`
+data.rentalItems = [{ id: 'eq-a', name: 'Cam A', category: 'Video', rate: 2000 }];
+data.deletedRentalItemIds = [];
+data.rentalCatalogInitialized = false;
+deleteRentalItem('eq-a');
+ensureDefaultRentalItems();
+`, context);
+
+assert.equal(vm.runInContext('data.rentalItems.length', context), 0, 'Deleted catalog must stay empty and NOT re-seed defaults');
+assert(vm.runInContext("data.deletedRentalItemIds.includes('eq-a')", context), 'Deleted item ID must be tracked for cloud sync');
+assert.equal(vm.runInContext('data.rentalCatalogInitialized', context), true, 'Catalog initialized flag must persist');
+
+// Verify teammate delete_item broadcast removes item and records deletion
+vm.runInContext(`
+saveRentalItem({ id: 'eq-b', name: 'Light B', category: 'Lighting', rate: 3000 });
+handleIncomingRentalUpdate({ action: 'delete_item', itemId: 'eq-b', senderName: 'Mezrid' });
+`, context);
+assert(!vm.runInContext("data.rentalItems.some(i => i.id === 'eq-b')", context), 'Incoming delete_item broadcast must remove item');
+assert(vm.runInContext("data.deletedRentalItemIds.includes('eq-b')", context), 'Incoming delete_item must record deletedRentalItemIds');
+
+// Verify simplified booking modal UI removes redundant visible Standard Catalog Rate input
+assert(!appSource.includes('<input type="number" id="rentalStandardRate"'), 'Booking modal must not show redundant Standard Catalog Rate input');
+assert(appSource.includes('id="rentalCatalogRateDisplay"'), 'Booking modal must show catalog rate inline beside Agreed Amount');
+
+console.log('✓ Test 8: Permanent equipment deletion and simplified booking modal verified');
+
 console.log('\nALL RENTALS WHATSAPP, EXPENDITURE & CLOUD SYNC TESTS PASSED! 🎉📲💸');

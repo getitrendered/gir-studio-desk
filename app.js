@@ -7,7 +7,7 @@ const num = v => Number(String(v ?? '').replace(/[^0-9.-]/g, '')) || 0;
 const esc = v => String(v ?? '').replace(/[&<>"']/g, c => ({ '&':'&amp;', '<':'&lt;', '>':'&gt;', '"':'&quot;', "'":'&#39;' }[c]));
 const cleanSerial = v => { if (v == null || v === '') return ''; const s = String(v).trim(), n = Number(s); if (!isNaN(n) && Number.isInteger(n) && !s.includes('e') && !s.includes('E')) return String(n); return s.replace(/\.0+$/, ''); };
 const fmtDate = d => { if (!d) return '—'; const x = new Date(d + 'T00:00:00'); return Number.isNaN(x.getTime()) ? d : x.toLocaleDateString('en-IN', { day:'numeric', month:'short', year:'numeric' }); };
-const defaults = { clients:[], groups:[], projectGroups:[], items:[], invoices:[], receipts:[], members:[], chatMessages:[], tasks:[], deletedTaskIds:[], activityLog:[], pending:[], rentals:[], rentalItems:[], deletedRentalIds:[], settings:{ seller:{ name:'GIR — Get It Rendered', address:'', email:'', phone:'', taxId:'', bankDetails:'', bankAccounts:[], activeBankAccountId:'', logoData:'' }, url:'https://isdxybpeagloikchhsbp.supabase.co', key:'eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.eyJpc3MiOiJzdXBhYmFzZSIsInJlZiI6ImlzZHh5YnBlYWdsb2lrY2hoc2JwIiwicm9sZSI6ImFub24iLCJpYXQiOjE3OTI1NzkzMjcsImV4cCI6MjEwODE1NTMyN30.ll1YG9uyrTqmLzE90miCk-O1Ab5VkBPfqrCPDDUc5u8', workspaceId:'17f39873-e10f-4bdf-93ee-1f92b3e25251', displayName:'Samuel', localPartner:'Mezrid', avatarData:'', partnerAvatarData:'', catType:'orange', zoom:100, theme:'light' } };
+const defaults = { clients:[], groups:[], projectGroups:[], items:[], invoices:[], receipts:[], members:[], chatMessages:[], tasks:[], deletedTaskIds:[], activityLog:[], pending:[], rentals:[], rentalItems:[], deletedRentalIds:[], deletedRentalItemIds:[], rentalCatalogInitialized:false, settings:{ seller:{ name:'GIR — Get It Rendered', address:'', email:'', phone:'', taxId:'', bankDetails:'', bankAccounts:[], activeBankAccountId:'', logoData:'' }, url:'https://isdxybpeagloikchhsbp.supabase.co', key:'eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.eyJpc3MiOiJzdXBhYmFzZSIsInJlZiI6ImlzZHh5YnBlYWdsb2lrY2hoc2JwIiwicm9sZSI6ImFub24iLCJpYXQiOjE3OTI1NzkzMjcsImV4cCI6MjEwODE1NTMyN30.ll1YG9uyrTqmLzE90miCk-O1Ab5VkBPfqrCPDDUc5u8', workspaceId:'17f39873-e10f-4bdf-93ee-1f92b3e25251', displayName:'Samuel', localPartner:'Mezrid', avatarData:'', partnerAvatarData:'', catType:'orange', zoom:100, theme:'light' } };
 const GIR_WORKSPACE_ID='17f39873-e10f-4bdf-93ee-1f92b3e25251';
 
 function getEffectiveTheme(themeSetting) {
@@ -1483,22 +1483,64 @@ function scheduleRentalsCloudSync() {
   clearTimeout(rentalsSyncTimer);
   rentalsSyncTimer = setTimeout(async () => {
     try {
-      data.settings.seller = data.settings.seller || {};
+      const wsId = data.settings.workspaceId;
+      const { data: latestWs } = await clientApi.from('workspaces').select('business').eq('id', wsId).single();
+      const baseBusiness = (latestWs?.business && typeof latestWs.business === 'object') ? { ...latestWs.business } : {};
+      if (Array.isArray(baseBusiness.deleted_rental_ids)) {
+        data.deletedRentalIds = Array.from(new Set([...(data.deletedRentalIds || []), ...baseBusiness.deleted_rental_ids]));
+      }
+      if (Array.isArray(baseBusiness.deleted_rental_item_ids)) {
+        data.deletedRentalItemIds = Array.from(new Set([...(data.deletedRentalItemIds || []), ...baseBusiness.deleted_rental_item_ids]));
+      }
+      const delRentalSet = new Set(data.deletedRentalIds || []);
+      const delItemSet = new Set(data.deletedRentalItemIds || []);
+      if (Array.isArray(baseBusiness.rentals)) {
+        const rMap = new Map((data.rentals || []).map(r => [r.id, r]));
+        for (const rr of baseBusiness.rentals) {
+          if (delRentalSet.has(rr.id)) continue;
+          const lr = rMap.get(rr.id);
+          if (!lr || new Date(rr.updatedAt || 0).getTime() > new Date(lr.updatedAt || 0).getTime()) {
+            if (!lr) (data.rentals ||= []).push(rr);
+            else Object.assign(lr, rr);
+          }
+        }
+        data.rentals = (data.rentals || []).filter(r => !delRentalSet.has(r.id));
+      }
+      if (Array.isArray(baseBusiness.rental_items)) {
+        const iMap = new Map((data.rentalItems || []).map(i => [i.id, i]));
+        for (const ri of baseBusiness.rental_items) {
+          if (delItemSet.has(ri.id)) continue;
+          const li = iMap.get(ri.id);
+          if (!li || new Date(ri.updatedAt || 0).getTime() > new Date(li.updatedAt || 0).getTime()) {
+            if (!li) (data.rentalItems ||= []).push(ri);
+            else Object.assign(li, ri);
+          }
+        }
+        data.rentalItems = (data.rentalItems || []).filter(i => !delItemSet.has(i.id));
+      }
+      data.settings.seller = { ...baseBusiness, ...(data.settings.seller || {}) };
       data.settings.seller.rentals = (data.rentals || []).slice(0, 500);
       data.settings.seller.rental_items = (data.rentalItems || []).slice(0, 200);
       data.settings.seller.deleted_rental_ids = (data.deletedRentalIds || []).slice(-250);
-      await clientApi.from('workspaces').update({ business: data.settings.seller }).eq('id', data.settings.workspaceId);
-      data.rentalsPendingSync = false;
+      data.settings.seller.deleted_rental_item_ids = (data.deletedRentalItemIds || []).slice(-250);
+      data.settings.seller.rental_catalog_initialized = Boolean(data.rentalCatalogInitialized);
+      const { error } = await clientApi.from('workspaces').update({ business: data.settings.seller }).eq('id', wsId);
+      if (!error) {
+        data.rentalsPendingSync = false;
+        save();
+      }
     } catch (err) {
       console.warn('Rentals cloud sync warning:', err);
     }
-  }, 600);
+  }, 400);
 }
 
 function handleIncomingRentalUpdate(payload) {
   if (!payload || !payload.action) return;
   data.rentals = Array.isArray(data.rentals) ? data.rentals : [];
+  data.rentalItems = Array.isArray(data.rentalItems) ? data.rentalItems : [];
   data.deletedRentalIds = Array.isArray(data.deletedRentalIds) ? data.deletedRentalIds : [];
+  data.deletedRentalItemIds = Array.isArray(data.deletedRentalItemIds) ? data.deletedRentalItemIds : [];
   const sender = payload.senderName || 'Teammate';
   let shouldRender = (tab === 'rentals');
 
@@ -1532,17 +1574,25 @@ function handleIncomingRentalUpdate(payload) {
       toast(`💰 ${sender} marked rental "${r.itemName}" as Paid!`);
     }
   } else if (payload.action === 'upsert_item' && payload.item) {
-    data.rentalItems = Array.isArray(data.rentalItems) ? data.rentalItems : [];
+    if (data.deletedRentalItemIds.includes(payload.item.id)) return;
+    data.rentalCatalogInitialized = true;
     const idx = data.rentalItems.findIndex(i => i.id === payload.item.id);
     if (idx < 0) data.rentalItems.push(payload.item);
     else data.rentalItems[idx] = { ...payload.item };
   } else if (payload.action === 'delete_item' && payload.itemId) {
+    data.rentalCatalogInitialized = true;
+    if (!data.deletedRentalItemIds.includes(payload.itemId)) {
+      data.deletedRentalItemIds.push(payload.itemId);
+    }
     data.rentalItems = (data.rentalItems || []).filter(i => i.id !== payload.itemId);
   }
 
   syncRentalsToSeller();
   save();
   if (shouldRender) render();
+  if (typeof document !== 'undefined' && document.querySelector('.rental-catalog-manager')) {
+    openRentalCatalogModal();
+  }
 }
 
 function mergeRemoteNoticeBoard(remoteTasks) {
@@ -2660,20 +2710,32 @@ function renderOutstandingPanel(f=financials()) {
 // ==========================================
 
 function ensureDefaultRentalItems() {
-  if (!Array.isArray(data.rentalItems) || !data.rentalItems.length) {
-    data.rentalItems = [
-      { id: 'item-light-600d', name: 'Aputure 600d Pro Light Kit', category: 'Lighting', rate: 4500, rateType: 'day', description: 'Daylight LED with fresnel, softbox & C-stand' },
-      { id: 'item-sound-jbl', name: 'JBL EON One Pro Sound System & Mics', category: 'Sound', rate: 6000, rateType: 'day', description: 'Line array PA system with 2 wireless handheld mics' },
-      { id: 'item-proj-4k', name: '4K Laser Projector (5000 Lumens) + 120" Screen', category: 'Video', rate: 5500, rateType: 'day', description: 'High brightness projector with motorized folding screen' },
-      { id: 'item-par-led', name: 'LED Par Cans (Set of 8) with DMX', category: 'Lighting', rate: 3500, rateType: 'day', description: 'RGBW wash lights with DMX controller & cables' },
-      { id: 'item-cstands', name: 'Heavy Duty C-Stands & Booms (Pair)', category: 'Grip', rate: 1200, rateType: 'day', description: 'Stainless steel 40" C-stands with grip heads and arms' },
-      { id: 'item-fog-haze', name: 'Fog & Haze Machine with Fluid', category: 'Effects', rate: 2000, rateType: 'day', description: 'Dual fog/hazer with wireless remote and quick dispersion' },
-      { id: 'item-mic-lav', name: 'Wireless Lavalier Mic Kit (Sennheiser)', category: 'Audio', rate: 2500, rateType: 'day', description: 'Dual transmitter and receiver kit with clip mics' }
-    ];
+  if (!Array.isArray(data.rentals)) data.rentals = [];
+  if (!Array.isArray(data.deletedRentalItemIds)) data.deletedRentalItemIds = [];
+  if (data.rentalCatalogInitialized) {
+    if (!Array.isArray(data.rentalItems)) data.rentalItems = [];
+    return;
   }
-  if (!Array.isArray(data.rentals)) {
-    data.rentals = [];
+  if (Array.isArray(data.rentalItems) && data.rentalItems.length > 0) {
+    data.rentalCatalogInitialized = true;
+    return;
   }
+  if (data.deletedRentalItemIds.length > 0 || data.settings?.seller?.rental_catalog_initialized) {
+    data.rentalItems = [];
+    data.rentalCatalogInitialized = true;
+    return;
+  }
+  const delSet = new Set(data.deletedRentalItemIds);
+  data.rentalItems = [
+    { id: 'item-light-600d', name: 'Aputure 600d Pro Light Kit', category: 'Lighting', rate: 4500, rateType: 'day', description: 'Daylight LED with fresnel, softbox & C-stand' },
+    { id: 'item-sound-jbl', name: 'JBL EON One Pro Sound System & Mics', category: 'Sound', rate: 6000, rateType: 'day', description: 'Line array PA system with 2 wireless handheld mics' },
+    { id: 'item-proj-4k', name: '4K Laser Projector (5000 Lumens) + 120" Screen', category: 'Video', rate: 5500, rateType: 'day', description: 'High brightness projector with motorized folding screen' },
+    { id: 'item-par-led', name: 'LED Par Cans (Set of 8) with DMX', category: 'Lighting', rate: 3500, rateType: 'day', description: 'RGBW wash lights with DMX controller & cables' },
+    { id: 'item-cstands', name: 'Heavy Duty C-Stands & Booms (Pair)', category: 'Grip', rate: 1200, rateType: 'day', description: 'Stainless steel 40" C-stands with grip heads and arms' },
+    { id: 'item-fog-haze', name: 'Fog & Haze Machine with Fluid', category: 'Effects', rate: 2000, rateType: 'day', description: 'Dual fog/hazer with wireless remote and quick dispersion' },
+    { id: 'item-mic-lav', name: 'Wireless Lavalier Mic Kit (Sennheiser)', category: 'Audio', rate: 2500, rateType: 'day', description: 'Dual transmitter and receiver kit with clip mics' }
+  ].filter(item => !delSet.has(item.id));
+  data.rentalCatalogInitialized = true;
 }
 
 function rentalFinancials() {
@@ -2959,6 +3021,9 @@ function syncRentalsToSeller() {
   data.settings.seller = data.settings.seller || {};
   data.settings.seller.rentals = data.rentals || [];
   data.settings.seller.rental_items = data.rentalItems || [];
+  data.settings.seller.deleted_rental_ids = data.deletedRentalIds || [];
+  data.settings.seller.deleted_rental_item_ids = data.deletedRentalItemIds || [];
+  data.settings.seller.rental_catalog_initialized = Boolean(data.rentalCatalogInitialized);
 }
 
 function saveRentalBooking(bookingData) {
@@ -3038,6 +3103,7 @@ function rescheduleRental(rentalId, newDateStr) {
 function saveRentalItem(itemData) {
   ensureDefaultRentalItems();
   data.rentalItems = data.rentalItems || [];
+  data.rentalCatalogInitialized = true;
   const now = new Date().toISOString();
   let saved = null;
   if (itemData.id) {
@@ -3053,6 +3119,7 @@ function saveRentalItem(itemData) {
     saved = { ...itemData, id: uid(), createdAt: now, updatedAt: now };
     data.rentalItems.push(saved);
   }
+  data.deletedRentalItemIds = (data.deletedRentalItemIds || []).filter(did => did !== saved.id);
   syncRentalsToSeller();
   save();
   if (typeof scheduleRentalsCloudSync === 'function') scheduleRentalsCloudSync();
@@ -3065,6 +3132,11 @@ function deleteRentalItem(id, fromModal = false) {
   if (!item) return;
   if (typeof window !== 'undefined' && window.confirm && !confirm(`Delete "${item.name}" from equipment catalog?`)) {
     return;
+  }
+  data.rentalCatalogInitialized = true;
+  data.deletedRentalItemIds = Array.isArray(data.deletedRentalItemIds) ? data.deletedRentalItemIds : [];
+  if (!data.deletedRentalItemIds.includes(id)) {
+    data.deletedRentalItemIds.push(id);
   }
   data.rentalItems = (data.rentalItems || []).filter(i => i.id !== id);
   syncRentalsToSeller();
@@ -3182,29 +3254,18 @@ function renderRentalsCalendarView() {
         </div>
 
         <div class="rental-cal-stats-strip">
-          <span class="rental-stat-pill green" title="Total rental revenue from all active bookings">
-            <span class="stat-lbl">Revenue:</span>
+          <span class="rental-stat-pill green" title="${rf.totalBookings} active bookings · Total revenue ${money(rf.totalBooked)}">
+            <span class="stat-lbl">Booked:</span>
             <strong>${money(rf.totalBooked)}</strong>
           </span>
           <span class="rental-stat-pill red" title="Total gig expenditure across all bookings">
             <span class="stat-lbl">Expenses:</span>
             <strong style="color:#dc2626;">${money(rf.totalExpenditure)}</strong>
           </span>
-          <span class="rental-stat-pill emerald" title="Net profit after gig expenditures (Margin: ${rf.profitMargin}%)">
-            <span class="stat-lbl">Net Profit:</span>
+          <span class="rental-stat-pill emerald" title="Net profit after gig expenditures (${rf.profitMargin}% margin)">
+            <span class="stat-lbl">Profit:</span>
             <strong>${money(rf.netProfit)}</strong>
-            <small style="font-size:10px;opacity:0.85;">(${rf.profitMargin}%)</small>
           </span>
-          <span class="rental-stat-pill blue" title="Total active booked rentals">
-            <span class="stat-lbl">Bookings:</span>
-            <strong>${rf.totalBookings}</strong>
-          </span>
-          ${monthBookingsCount > 0 ? `
-            <span class="rental-stat-pill emerald" title="Bookings in ${monthTitle}">
-              <span class="stat-lbl">${monthTitle.split(' ')[0]}:</span>
-              <strong>${money(monthTotalRents)}</strong>
-            </span>
-          ` : ''}
         </div>
 
         <div class="rental-cal-actions-right">
@@ -3586,13 +3647,9 @@ function openRentalDetailsModal(rentalId) {
           <strong class="rental-detail-value">${esc(rental.location || rental.notes || '—')}</strong>
         </div>
         <div class="rental-detail-field">
-          <span class="rental-detail-label">Standard Catalog Rate</span>
-          <span class="rental-detail-value muted">${stdRate ? money(stdRate) : '—'}</span>
-        </div>
-        <div class="rental-detail-field">
           <span class="rental-detail-label">Agreed / Settled Rate</span>
           <strong class="rental-detail-value" style="color:#16a34a;font-size:15px;">${money(settled)}</strong>
-          ${isBargained ? `<small class="font-11" style="color:#f97316;">(Bargained -${money(stdRate - settled)})</small>` : ''}
+          ${isBargained ? `<small class="font-11 muted">(Catalog: ${money(stdRate)} · -${money(stdRate - settled)})</small>` : ''}
         </div>
         <div class="rental-detail-field">
           <span class="rental-detail-label">Advance Received</span>
@@ -3786,17 +3843,10 @@ function openRentalBookingModal(rentalId = null, prefilledDate = null, prefilled
       <div class="rental-form-section">
         <div class="rental-form-section-title">💰 Pricing, Advance & Status</div>
 
-        <div class="form-grid-2">
+        <input type="hidden" id="rentalStandardRate" value="${defaultRate}">
+        <div class="form-row">
           <label class="form-group">
-            <span class="form-label">Standard Catalog Rate</span>
-            <div class="input-with-prefix">
-              <span class="prefix">₹</span>
-              <input type="number" id="rentalStandardRate" class="form-control-nested input-readonly" value="${defaultRate}" step="1" readonly>
-            </div>
-          </label>
-
-          <label class="form-group">
-            <span class="form-label">Agreed / Settled Amount <strong class="req">*</strong> <small class="form-sublabel">(if bargained, adjust here)</small></span>
+            <span class="form-label">Agreed / Settled Amount <strong class="req">*</strong> <small class="form-sublabel" id="rentalCatalogRateDisplay">${defaultRate > 0 ? `(Catalog rate: ₹${Number(defaultRate).toLocaleString('en-IN')})` : ''}</small></span>
             <div class="input-with-prefix">
               <span class="prefix">₹</span>
               <input type="number" id="rentalSettledAmount" class="form-control-nested" value="${defaultSettled}" min="0" step="1" required>
@@ -3925,17 +3975,20 @@ function bindRentalBookingModalEvents(rental) {
   }
 
   function updateItemRate() {
+    const rateLabel = $('#rentalCatalogRateDisplay');
     if (itemSelect.value === 'custom') {
       if (customRow) customRow.style.display = '';
+      if (rateLabel) rateLabel.textContent = '';
       if (!rental) {
-        rateInput.value = 0;
+        if (rateInput) rateInput.value = 0;
         settledInput.value = 0;
       }
     } else {
       if (customRow) customRow.style.display = 'none';
       const sel = catalog.find(i => i.id === itemSelect.value);
       if (sel) {
-        rateInput.value = sel.rate;
+        if (rateInput) rateInput.value = sel.rate;
+        if (rateLabel) rateLabel.textContent = sel.rate > 0 ? `(Catalog rate: ₹${Number(sel.rate).toLocaleString('en-IN')})` : '';
         if (!rental) {
           settledInput.value = sel.rate;
         }
@@ -4140,7 +4193,7 @@ function openRentalCatalogModal() {
               </tr>
             </thead>
             <tbody>
-              ${catalog.map(it => {
+              ${catalog.length ? catalog.map(it => {
                 const activeBookingsCount = (data.rentals || []).filter(r => r.itemId === it.id && r.status !== 'cancelled').length;
                 return `
                   <tr data-catalog-row="${it.id}">
@@ -4157,7 +4210,13 @@ function openRentalCatalogModal() {
                     </td>
                   </tr>
                 `;
-              }).join('')}
+              }).join('') : `
+                <tr>
+                  <td colspan="6" style="text-align:center;padding:24px;" class="muted">
+                    No equipment items yet. Add your equipment above!
+                  </td>
+                </tr>
+              `}
             </tbody>
           </table>
         </div>
@@ -11079,7 +11138,14 @@ async function flushPending() {
             if (Array.isArray(baseBusiness.deleted_rental_ids)) {
               data.deletedRentalIds = Array.from(new Set([...(data.deletedRentalIds || []), ...baseBusiness.deleted_rental_ids]));
             }
+            if (Array.isArray(baseBusiness.deleted_rental_item_ids)) {
+              data.deletedRentalItemIds = Array.from(new Set([...(data.deletedRentalItemIds || []), ...baseBusiness.deleted_rental_item_ids]));
+            }
+            if (baseBusiness.rental_catalog_initialized) {
+              data.rentalCatalogInitialized = true;
+            }
             const delRentalSet = new Set(data.deletedRentalIds || []);
+            const delItemSet = new Set(data.deletedRentalItemIds || []);
             if (Array.isArray(baseBusiness.rentals)) {
               const rMap = new Map((data.rentals || []).map(r => [r.id, r]));
               for (const rr of baseBusiness.rentals) {
@@ -11092,9 +11158,23 @@ async function flushPending() {
               }
               data.rentals = (data.rentals || []).filter(r => !delRentalSet.has(r.id));
             }
+            if (Array.isArray(baseBusiness.rental_items)) {
+              const iMap = new Map((data.rentalItems || []).map(i => [i.id, i]));
+              for (const ri of baseBusiness.rental_items) {
+                if (delItemSet.has(ri.id)) continue;
+                const li = iMap.get(ri.id);
+                if (!li || new Date(ri.updatedAt || 0).getTime() > new Date(li.updatedAt || 0).getTime()) {
+                  if (!li) (data.rentalItems ||= []).push(ri);
+                  else Object.assign(li, ri);
+                }
+              }
+              data.rentalItems = (data.rentalItems || []).filter(i => !delItemSet.has(i.id));
+            }
             data.settings.seller.rentals = (data.rentals || []).slice(0, 500);
             data.settings.seller.rental_items = (data.rentalItems || []).slice(0, 200);
             data.settings.seller.deleted_rental_ids = (data.deletedRentalIds || []).slice(-250);
+            data.settings.seller.deleted_rental_item_ids = (data.deletedRentalItemIds || []).slice(-250);
+            data.settings.seller.rental_catalog_initialized = Boolean(data.rentalCatalogInitialized);
           }
           const { error: bizErr } = await clientApi.from('workspaces').update({ business: data.settings.seller }).eq('id', data.settings.workspaceId);
           if (!bizErr) {
@@ -11226,10 +11306,23 @@ async function pullRemote({ force = false } = {}){
           }
         }
       }
+      if (Array.isArray(w.data?.business?.deleted_rental_item_ids)) {
+        data.deletedRentalItemIds = data.deletedRentalItemIds || [];
+        for (const did of w.data.business.deleted_rental_item_ids) {
+          if (!data.deletedRentalItemIds.includes(did)) data.deletedRentalItemIds.push(did);
+        }
+        const delItemSet = new Set(data.deletedRentalItemIds);
+        data.rentalItems = (data.rentalItems || []).filter(i => !delItemSet.has(i.id));
+      }
+      if (w.data?.business?.rental_catalog_initialized) {
+        data.rentalCatalogInitialized = true;
+      }
       if (Array.isArray(w.data?.business?.rental_items)) {
         data.rentalItems = data.rentalItems || [];
+        const delItemSet = new Set(data.deletedRentalItemIds || []);
         const localMap = new Map(data.rentalItems.map(i => [i.id, i]));
         for (const remoteI of w.data.business.rental_items) {
+          if (delItemSet.has(remoteI.id)) continue;
           const localI = localMap.get(remoteI.id);
           if (!localI) {
             data.rentalItems.push(remoteI);
@@ -11721,4 +11814,4 @@ document.addEventListener('paste',e=>{
   if(value.includes('\t')||value.includes('\n'))pasteGrid(e,{dataset:{id:selectionCell.id,cell:selectionCell.key}});
   else{e.preventDefault();editCell(selectionCell.id,selectionCell.key,value);}
 });
-(async()=>{try{const saved=await window.desk.read();if(saved)data={...structuredClone(defaults),...saved,rentals:saved.rentals||[],rentalItems:saved.rentalItems||[],settings:{...structuredClone(defaults.settings),...(saved.settings||{}),seller:{...defaults.settings.seller,...(saved.settings?.seller||{})}}};ensureDefaultRentalItems();(data.items||[]).forEach(i=>{if(i.serial)i.serial=cleanSerial(i.serial);});healInvoicedItemStatuses();consolidateAllReceipts();ensureBankAccounts();syncActiveBankDetails();const topClient=sortedClients()[0]?.id;if(topClient)activeClient=topClient;render();setupSupabase();}catch(e){render();toast('Could not load local data: '+e.message);}})();
+(async()=>{try{const saved=await window.desk.read();if(saved)data={...structuredClone(defaults),...saved,rentals:saved.rentals||[],rentalItems:saved.rentalItems||[],deletedRentalIds:saved.deletedRentalIds||[],deletedRentalItemIds:saved.deletedRentalItemIds||[],rentalCatalogInitialized:Boolean(saved.rentalCatalogInitialized||saved.settings?.seller?.rental_catalog_initialized),settings:{...structuredClone(defaults.settings),...(saved.settings||{}),seller:{...defaults.settings.seller,...(saved.settings?.seller||{})}}};ensureDefaultRentalItems();(data.items||[]).forEach(i=>{if(i.serial)i.serial=cleanSerial(i.serial);});healInvoicedItemStatuses();consolidateAllReceipts();ensureBankAccounts();syncActiveBankDetails();const topClient=sortedClients()[0]?.id;if(topClient)activeClient=topClient;render();setupSupabase();}catch(e){render();toast('Could not load local data: '+e.message);}})();
