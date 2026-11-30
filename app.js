@@ -7,7 +7,7 @@ const num = v => Number(String(v ?? '').replace(/[^0-9.-]/g, '')) || 0;
 const esc = v => String(v ?? '').replace(/[&<>"']/g, c => ({ '&':'&amp;', '<':'&lt;', '>':'&gt;', '"':'&quot;', "'":'&#39;' }[c]));
 const cleanSerial = v => { if (v == null || v === '') return ''; const s = String(v).trim(), n = Number(s); if (!isNaN(n) && Number.isInteger(n) && !s.includes('e') && !s.includes('E')) return String(n); return s.replace(/\.0+$/, ''); };
 const fmtDate = d => { if (!d) return '—'; const x = new Date(d + 'T00:00:00'); return Number.isNaN(x.getTime()) ? d : x.toLocaleDateString('en-IN', { day:'numeric', month:'short', year:'numeric' }); };
-const defaults = { clients:[], groups:[], projectGroups:[], items:[], invoices:[], receipts:[], members:[], chatMessages:[], tasks:[], deletedTaskIds:[], activityLog:[], pending:[], rentals:[], rentalItems:[], settings:{ seller:{ name:'GIR — Get It Rendered', address:'', email:'', phone:'', taxId:'', bankDetails:'', bankAccounts:[], activeBankAccountId:'', logoData:'' }, url:'https://isdxybpeagloikchhsbp.supabase.co', key:'eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.eyJpc3MiOiJzdXBhYmFzZSIsInJlZiI6ImlzZHh5YnBlYWdsb2lrY2hoc2JwIiwicm9sZSI6ImFub24iLCJpYXQiOjE3OTI1NzkzMjcsImV4cCI6MjEwODE1NTMyN30.ll1YG9uyrTqmLzE90miCk-O1Ab5VkBPfqrCPDDUc5u8', workspaceId:'17f39873-e10f-4bdf-93ee-1f92b3e25251', displayName:'Samuel', localPartner:'Mezrid', avatarData:'', partnerAvatarData:'', catType:'orange', zoom:100, theme:'light' } };
+const defaults = { clients:[], groups:[], projectGroups:[], items:[], invoices:[], receipts:[], members:[], chatMessages:[], tasks:[], deletedTaskIds:[], activityLog:[], pending:[], rentals:[], rentalItems:[], deletedRentalIds:[], settings:{ seller:{ name:'GIR — Get It Rendered', address:'', email:'', phone:'', taxId:'', bankDetails:'', bankAccounts:[], activeBankAccountId:'', logoData:'' }, url:'https://isdxybpeagloikchhsbp.supabase.co', key:'eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.eyJpc3MiOiJzdXBhYmFzZSIsInJlZiI6ImlzZHh5YnBlYWdsb2lrY2hoc2JwIiwicm9sZSI6ImFub24iLCJpYXQiOjE3OTI1NzkzMjcsImV4cCI6MjEwODE1NTMyN30.ll1YG9uyrTqmLzE90miCk-O1Ab5VkBPfqrCPDDUc5u8', workspaceId:'17f39873-e10f-4bdf-93ee-1f92b3e25251', displayName:'Samuel', localPartner:'Mezrid', avatarData:'', partnerAvatarData:'', catType:'orange', zoom:100, theme:'light' } };
 const GIR_WORKSPACE_ID='17f39873-e10f-4bdf-93ee-1f92b3e25251';
 
 function getEffectiveTheme(themeSetting) {
@@ -1445,6 +1445,95 @@ function handleIncomingNoticeBoardUpdate(payload) {
   }
 }
 
+function broadcastRentals(action, payload = {}) {
+  if (typeof channel !== 'undefined' && channel) {
+    try {
+      channel.send({
+        type: 'broadcast',
+        event: 'rental_update',
+        payload: {
+          action,
+          ...payload,
+          senderId: currentUserId(),
+          senderName: data.settings?.displayName || session?.user?.user_metadata?.display_name || 'Teammate',
+          timestamp: Date.now()
+        }
+      });
+    } catch (e) {
+      console.warn('Rentals broadcast warning:', e);
+    }
+  }
+}
+
+let rentalsSyncTimer = null;
+function scheduleRentalsCloudSync() {
+  data.rentalsPendingSync = true;
+  if (typeof clientApi === 'undefined' || !clientApi || !session || !data?.settings?.workspaceId) return;
+  clearTimeout(rentalsSyncTimer);
+  rentalsSyncTimer = setTimeout(async () => {
+    try {
+      data.settings.seller = data.settings.seller || {};
+      data.settings.seller.rentals = (data.rentals || []).slice(0, 500);
+      data.settings.seller.rental_items = (data.rentalItems || []).slice(0, 200);
+      data.settings.seller.deleted_rental_ids = (data.deletedRentalIds || []).slice(-250);
+      await clientApi.from('workspaces').update({ business: data.settings.seller }).eq('id', data.settings.workspaceId);
+      data.rentalsPendingSync = false;
+    } catch (err) {
+      console.warn('Rentals cloud sync warning:', err);
+    }
+  }, 600);
+}
+
+function handleIncomingRentalUpdate(payload) {
+  if (!payload || !payload.action) return;
+  data.rentals = Array.isArray(data.rentals) ? data.rentals : [];
+  data.deletedRentalIds = Array.isArray(data.deletedRentalIds) ? data.deletedRentalIds : [];
+  const sender = payload.senderName || 'Teammate';
+  let shouldRender = (tab === 'rentals');
+
+  if (payload.action === 'upsert' && payload.rental) {
+    const remote = payload.rental;
+    if (data.deletedRentalIds.includes(remote.id)) return;
+    const idx = data.rentals.findIndex(r => r.id === remote.id);
+    if (idx < 0) {
+      data.rentals.push(remote);
+      toast(`📦 ${sender} added rental for "${remote.itemName || 'gear'}"`);
+    } else {
+      const local = data.rentals[idx];
+      const remoteTime = new Date(remote.updatedAt || remote.createdAt || 0).getTime();
+      const localTime = new Date(local.updatedAt || local.createdAt || 0).getTime();
+      if (remoteTime >= localTime) {
+        data.rentals[idx] = { ...remote };
+        toast(`✏️ ${sender} updated rental: "${remote.itemName || 'booking'}"`);
+      }
+    }
+  } else if (payload.action === 'delete' && payload.rentalId) {
+    if (!data.deletedRentalIds.includes(payload.rentalId)) {
+      data.deletedRentalIds.push(payload.rentalId);
+    }
+    data.rentals = data.rentals.filter(r => r.id !== payload.rentalId);
+    toast(`🗑️ ${sender} deleted rental booking`);
+  } else if (payload.action === 'mark_paid' && payload.rentalId) {
+    const r = data.rentals.find(x => x.id === payload.rentalId);
+    if (r) {
+      r.paymentStatus = 'paid';
+      r.updatedAt = new Date().toISOString();
+      toast(`💰 ${sender} marked rental "${r.itemName}" as Paid!`);
+    }
+  } else if (payload.action === 'upsert_item' && payload.item) {
+    data.rentalItems = Array.isArray(data.rentalItems) ? data.rentalItems : [];
+    const idx = data.rentalItems.findIndex(i => i.id === payload.item.id);
+    if (idx < 0) data.rentalItems.push(payload.item);
+    else data.rentalItems[idx] = { ...payload.item };
+  } else if (payload.action === 'delete_item' && payload.itemId) {
+    data.rentalItems = (data.rentalItems || []).filter(i => i.id !== payload.itemId);
+  }
+
+  syncRentalsToSeller();
+  save();
+  if (shouldRender) render();
+}
+
 function mergeRemoteNoticeBoard(remoteTasks) {
   if (!Array.isArray(remoteTasks)) return;
   data.tasks = Array.isArray(data.tasks) ? data.tasks : [];
@@ -2578,7 +2667,8 @@ function ensureDefaultRentalItems() {
 
 function rentalFinancials() {
   const rentals = Array.isArray(data.rentals) ? data.rentals : [];
-  let totalBooked = 0, received = 0, awaiting = 0, paidCount = 0, pendingCount = 0, advanceCount = 0;
+  let totalBooked = 0, received = 0, awaiting = 0, totalExpenditure = 0;
+  let paidCount = 0, pendingCount = 0, advanceCount = 0;
   const byMonth = new Map();
   const upcomingSchedule = [];
 
@@ -2586,7 +2676,9 @@ function rentalFinancials() {
     if (r.status === 'cancelled') continue;
     const settled = Math.max(0, num(r.settledAmount != null ? r.settledAmount : r.rate));
     const adv = Math.min(settled, Math.max(0, num(r.advanceAmount)));
+    const exp = Math.max(0, num(r.expenditure || 0));
     totalBooked += settled;
+    totalExpenditure += exp;
 
     let balanceDue = 0;
     if (r.paymentStatus === 'paid') {
@@ -2606,10 +2698,12 @@ function rentalFinancials() {
     const payDate = r.expectedPaymentDate || r.bookingDate || '';
     if (payDate) {
       const mKey = payDate.slice(0, 7);
-      const mObj = byMonth.get(mKey) || { total: 0, received: 0, awaiting: 0, count: 0 };
+      const mObj = byMonth.get(mKey) || { total: 0, received: 0, awaiting: 0, expenditure: 0, netProfit: 0, count: 0 };
       mObj.total += settled;
       mObj.received += (r.paymentStatus === 'paid' ? settled : adv);
       mObj.awaiting += balanceDue;
+      mObj.expenditure += exp;
+      mObj.netProfit = mObj.total - mObj.expenditure;
       mObj.count++;
       byMonth.set(mKey, mObj);
     }
@@ -2622,9 +2716,16 @@ function rentalFinancials() {
       bookingDate: r.bookingDate || '',
       expectedPaymentDate: payDate,
       hours: r.hours || 0,
+      gigTime: r.gigTime || '',
+      eventType: r.eventType || '',
+      location: r.location || '',
       settledAmount: settled,
       advanceAmount: adv,
       balanceDue: balanceDue,
+      expenditure: exp,
+      expenseNotes: r.expenseNotes || '',
+      netProfit: settled - exp,
+      profitMargin: settled > 0 ? Math.round(((settled - exp) / settled) * 100) : 0,
       paymentStatus: r.paymentStatus || 'pending',
       status: r.status || 'booked',
       notes: r.notes || ''
@@ -2637,17 +2738,116 @@ function rentalFinancials() {
     return da.localeCompare(db);
   });
 
+  const netProfit = totalBooked - totalExpenditure;
+  const profitMargin = totalBooked > 0 ? Math.round((netProfit / totalBooked) * 100) : 0;
+
   return {
     totalBookings: rentals.filter(r => r.status !== 'cancelled').length,
     totalBooked,
     received,
     awaiting,
+    totalExpenditure,
+    netProfit,
+    profitMargin,
     paidCount,
     pendingCount,
     advanceCount,
     byMonth,
     upcomingSchedule
   };
+}
+
+function formatRentalWhatsAppMessage(rental) {
+  if (!rental) return '';
+  const settled = Math.max(0, num(rental.settledAmount != null ? rental.settledAmount : rental.rate));
+  const advance = Math.min(settled, Math.max(0, num(rental.advanceAmount)));
+  const balanceDue = Math.max(0, settled - advance);
+
+  let formattedDate = rental.bookingDate || 'TBD';
+  try {
+    if (rental.bookingDate) {
+      const d = new Date(rental.bookingDate + 'T00:00:00');
+      formattedDate = d.toLocaleDateString('en-IN', { weekday: 'long', day: 'numeric', month: 'short', year: 'numeric' });
+    }
+  } catch (e) {}
+
+  const gigTime = rental.gigTime ? String(rental.gigTime).trim() : '';
+  const hours = rental.hours ? `${rental.hours} hrs` : 'Full Day';
+  const timeStr = gigTime ? `${gigTime} (${hours})` : hours;
+  const eventType = rental.eventType ? String(rental.eventType).trim() : 'Event / Gig';
+  const location = (rental.location || rental.notes || 'Venue / Studio').trim();
+  const itemName = rental.itemName || 'Equipment';
+  const clientName = rental.clientName || 'Client';
+
+  let msg = `🎉 *GIG & EQUIPMENT BOOKING CONFIRMATION* 🎉\n`;
+  msg += `━━━━━━━━━━━━━━━━━━━━━━━━━━━━\n`;
+  msg += `📅 *Date:* ${formattedDate}\n`;
+  msg += `⏰ *Time & Duration:* ${timeStr}\n`;
+  msg += `🎭 *Event Type:* ${eventType}\n`;
+  msg += `📍 *Location / Venue:* ${location}\n`;
+  msg += `📦 *Equipment Booked:* ${itemName}\n`;
+  msg += `👤 *Client / Renter:* ${clientName}\n`;
+  msg += `━━━━━━━━━━━━━━━━━━━━━━━━━━━━\n`;
+  msg += `💰 *Agreed Rental:* ₹${settled.toLocaleString('en-IN')}\n`;
+  if (advance > 0) {
+    msg += `⚡ *Advance Paid:* ₹${advance.toLocaleString('en-IN')}\n`;
+  }
+  msg += `⏳ *Balance Outstanding:* ${balanceDue > 0 ? `₹${balanceDue.toLocaleString('en-IN')}` : 'Cleared ✓'}\n`;
+  if (rental.notes && rental.notes !== rental.location) {
+    msg += `📝 *Notes:* ${rental.notes}\n`;
+  }
+  msg += `━━━━━━━━━━━━━━━━━━━━━━━━━━━━\n`;
+  msg += `_Generated via MeowSheet Rentals_`;
+
+  return msg;
+}
+
+async function copyRentalWhatsAppMessage(rentalId) {
+  const rental = (data.rentals || []).find(r => r.id === rentalId);
+  if (!rental) {
+    toast('Rental booking not found');
+    return;
+  }
+  const msg = formatRentalWhatsAppMessage(rental);
+  let ok = false;
+  try {
+    if (navigator?.clipboard?.writeText) {
+      await navigator.clipboard.writeText(msg);
+      ok = true;
+    }
+  } catch (e) {}
+  if (!ok && typeof document !== 'undefined') {
+    try {
+      const ta = document.createElement('textarea');
+      ta.value = msg;
+      ta.style.position = 'fixed';
+      ta.style.opacity = '0';
+      document.body.appendChild(ta);
+      ta.focus();
+      ta.select();
+      ok = document.execCommand('copy');
+      document.body.removeChild(ta);
+    } catch (e) {}
+  }
+  if (ok) {
+    toast('WhatsApp gig message copied to clipboard! 📋');
+  } else {
+    toast('Could not auto-copy message. Please copy manually.');
+  }
+}
+
+function shareRentalWhatsApp(rentalId) {
+  const rental = (data.rentals || []).find(r => r.id === rentalId);
+  if (!rental) return;
+  const msg = formatRentalWhatsAppMessage(rental);
+  const url = `https://wa.me/?text=${encodeURIComponent(msg)}`;
+  if (typeof window !== 'undefined') {
+    if (window.electronAPI?.openExternal) {
+      window.electronAPI.openExternal(url);
+    } else {
+      window.open(url, '_blank');
+    }
+  }
 }
 
 function parseRentalDateInput(str) {
@@ -2754,18 +2954,24 @@ function saveRentalBooking(bookingData) {
   ensureDefaultRentalItems();
   data.rentals = data.rentals || [];
   const now = new Date().toISOString();
+  let saved = null;
   if (bookingData.id) {
     const idx = data.rentals.findIndex(r => r.id === bookingData.id);
     if (idx !== -1) {
-      data.rentals[idx] = { ...data.rentals[idx], ...bookingData, updatedAt: now };
+      saved = { ...data.rentals[idx], ...bookingData, updatedAt: now };
+      data.rentals[idx] = saved;
     } else {
-      data.rentals.push({ ...bookingData, id: bookingData.id || uid(), createdAt: now, updatedAt: now });
+      saved = { ...bookingData, id: bookingData.id || uid(), createdAt: now, updatedAt: now };
+      data.rentals.push(saved);
     }
   } else {
-    data.rentals.push({ ...bookingData, id: uid(), createdAt: now, updatedAt: now });
+    saved = { ...bookingData, id: uid(), createdAt: now, updatedAt: now };
+    data.rentals.push(saved);
   }
   syncRentalsToSeller();
   save();
+  if (typeof scheduleRentalsCloudSync === 'function') scheduleRentalsCloudSync();
+  if (typeof broadcastRentals === 'function') broadcastRentals('upsert', { rental: saved });
   render();
 }
 
@@ -2777,8 +2983,14 @@ function deleteRentalBooking(id, skipConfirm = false) {
     return;
   }
   data.rentals = (data.rentals || []).filter(r => r.id !== id);
+  data.deletedRentalIds = Array.isArray(data.deletedRentalIds) ? data.deletedRentalIds : [];
+  if (!data.deletedRentalIds.includes(id)) {
+    data.deletedRentalIds.push(id);
+  }
   syncRentalsToSeller();
   save();
+  if (typeof scheduleRentalsCloudSync === 'function') scheduleRentalsCloudSync();
+  if (typeof broadcastRentals === 'function') broadcastRentals('delete', { rentalId: id });
   closeModal();
   render();
   toast(`Rental booking deleted 🗑️`);
@@ -2791,6 +3003,8 @@ function markRentalPaid(id) {
   r.updatedAt = new Date().toISOString();
   syncRentalsToSeller();
   save();
+  if (typeof scheduleRentalsCloudSync === 'function') scheduleRentalsCloudSync();
+  if (typeof broadcastRentals === 'function') broadcastRentals('mark_paid', { rentalId: id });
   render();
   toast(`Rental payment marked as Paid! ✓ 💵`);
 }
@@ -2804,6 +3018,8 @@ function rescheduleRental(rentalId, newDateStr) {
   r.updatedAt = new Date().toISOString();
   syncRentalsToSeller();
   save();
+  if (typeof scheduleRentalsCloudSync === 'function') scheduleRentalsCloudSync();
+  if (typeof broadcastRentals === 'function') broadcastRentals('upsert', { rental: r });
   render();
   toast(`Rescheduled ${r.itemName} to ${fmtDate(newDateStr)} 📅`);
 }
@@ -2812,18 +3028,24 @@ function saveRentalItem(itemData) {
   ensureDefaultRentalItems();
   data.rentalItems = data.rentalItems || [];
   const now = new Date().toISOString();
+  let saved = null;
   if (itemData.id) {
     const idx = data.rentalItems.findIndex(i => i.id === itemData.id);
     if (idx !== -1) {
-      data.rentalItems[idx] = { ...data.rentalItems[idx], ...itemData, updatedAt: now };
+      saved = { ...data.rentalItems[idx], ...itemData, updatedAt: now };
+      data.rentalItems[idx] = saved;
     } else {
-      data.rentalItems.push({ ...itemData, id: itemData.id || uid(), createdAt: now, updatedAt: now });
+      saved = { ...itemData, id: itemData.id || uid(), createdAt: now, updatedAt: now };
+      data.rentalItems.push(saved);
     }
   } else {
-    data.rentalItems.push({ ...itemData, id: uid(), createdAt: now, updatedAt: now });
+    saved = { ...itemData, id: uid(), createdAt: now, updatedAt: now };
+    data.rentalItems.push(saved);
   }
   syncRentalsToSeller();
   save();
+  if (typeof scheduleRentalsCloudSync === 'function') scheduleRentalsCloudSync();
+  if (typeof broadcastRentals === 'function') broadcastRentals('upsert_item', { item: saved });
 }
 
 function deleteRentalItem(id, fromModal = false) {
@@ -2836,6 +3058,8 @@ function deleteRentalItem(id, fromModal = false) {
   data.rentalItems = (data.rentalItems || []).filter(i => i.id !== id);
   syncRentalsToSeller();
   save();
+  if (typeof scheduleRentalsCloudSync === 'function') scheduleRentalsCloudSync();
+  if (typeof broadcastRentals === 'function') broadcastRentals('delete_item', { itemId: id });
   render();
   if (fromModal || (typeof document !== 'undefined' && document.querySelector('.rental-catalog-manager'))) {
     openRentalCatalogModal();
@@ -2947,9 +3171,18 @@ function renderRentalsCalendarView() {
         </div>
 
         <div class="rental-cal-stats-strip">
-          <span class="rental-stat-pill green" title="Total amount of all booked rentals">
-            <span class="stat-lbl">Total Rents:</span>
+          <span class="rental-stat-pill green" title="Total rental revenue from all active bookings">
+            <span class="stat-lbl">Revenue:</span>
             <strong>${money(rf.totalBooked)}</strong>
+          </span>
+          <span class="rental-stat-pill red" title="Total gig expenditure across all bookings">
+            <span class="stat-lbl">Expenses:</span>
+            <strong style="color:#dc2626;">${money(rf.totalExpenditure)}</strong>
+          </span>
+          <span class="rental-stat-pill emerald" title="Net profit after gig expenditures (Margin: ${rf.profitMargin}%)">
+            <span class="stat-lbl">Net Profit:</span>
+            <strong>${money(rf.netProfit)}</strong>
+            <small style="font-size:10px;opacity:0.85;">(${rf.profitMargin}%)</small>
           </span>
           <span class="rental-stat-pill blue" title="Total active booked rentals">
             <span class="stat-lbl">Bookings:</span>
@@ -3046,7 +3279,7 @@ function renderRentalsScheduleView() {
   // Ordered chronologically from nearest upcoming to later dates
   filtered.sort((a, b) => (a.bookingDate || '').localeCompare(b.bookingDate || ''));
 
-  const rf = typeof rentalFinancials === 'function' ? rentalFinancials() : { totalBookings: 0, received: 0, awaiting: 0, totalBooked: 0 };
+  const rf = typeof rentalFinancials === 'function' ? rentalFinancials() : { totalBookings: 0, received: 0, awaiting: 0, totalBooked: 0, totalExpenditure: 0, netProfit: 0, profitMargin: 0 };
   const catalog = data.rentalItems || [];
 
   return `
@@ -3056,7 +3289,7 @@ function renderRentalsScheduleView() {
           <button type="button" class="small-btn blue" id="rentalBackToCalBtn">◀ Back to Calendar</button>
           <div>
             <h3 style="margin:0;">Rental Bookings Schedule</h3>
-            <span class="muted font-11">Ordered chronologically from sooner to later dates</span>
+            <span class="muted font-11">Ordered chronologically · Net Profit: ${money(rf.netProfit)} (${rf.profitMargin}% margin)</span>
           </div>
         </div>
 
@@ -3074,6 +3307,29 @@ function renderRentalsScheduleView() {
         </div>
       </div>
 
+      <div class="rental-stats-cards-grid">
+        <div class="rental-stat-card green">
+          <span class="stat-card-label">💰 Total Revenue</span>
+          <strong class="stat-card-value">${money(rf.totalBooked)}</strong>
+          <span class="stat-card-sub">${rf.totalBookings} active gig${rf.totalBookings === 1 ? '' : 's'}</span>
+        </div>
+        <div class="rental-stat-card red">
+          <span class="stat-card-label">💸 Total Expenditure</span>
+          <strong class="stat-card-value" style="color:#dc2626;">${money(rf.totalExpenditure)}</strong>
+          <span class="stat-card-sub">Labor, transport & gear costs</span>
+        </div>
+        <div class="rental-stat-card emerald">
+          <span class="stat-card-label">📈 Net Profit</span>
+          <strong class="stat-card-value" style="color:#16a34a;">${money(rf.netProfit)}</strong>
+          <span class="stat-card-sub">${rf.profitMargin}% profit margin</span>
+        </div>
+        <div class="rental-stat-card amber">
+          <span class="stat-card-label">⏳ Balance to Collect</span>
+          <strong class="stat-card-value" style="color:#d97706;">${money(rf.awaiting)}</strong>
+          <span class="stat-card-sub">${rf.pendingCount + rf.advanceCount} pending collection</span>
+        </div>
+      </div>
+
       <div class="rental-schedule-cards-list">
         ${filtered.length ? filtered.map(r => {
           const stdRate = num(r.standardRate || r.rate);
@@ -3081,6 +3337,8 @@ function renderRentalsScheduleView() {
           const isBargained = settled < stdRate && stdRate > 0;
           const advance = num(r.advanceAmount) || 0;
           const balance = Math.max(0, settled - advance);
+          const expenditure = num(r.expenditure) || 0;
+          const gigProfit = settled - expenditure;
           const isUpcoming = (r.bookingDate || '') >= todayStr;
           const isTodayDate = r.bookingDate === todayStr;
 
@@ -3096,25 +3354,31 @@ function renderRentalsScheduleView() {
 
               <div class="schedule-card-main-col">
                 <div class="schedule-card-title-row">
-                  <div style="display:flex;align-items:center;gap:8px;">
+                  <div style="display:flex;align-items:center;gap:8px;flex-wrap:wrap;">
                     <strong class="schedule-card-item-name">${esc(r.itemName)}</strong>
                     <span class="pill ${r.paymentStatus === 'paid' ? 'paid' : r.paymentStatus === 'advance' ? 'working' : 'pending'}">${r.paymentStatus === 'paid' ? 'Paid' : r.paymentStatus === 'advance' ? 'Advance' : 'Due'}</span>
+                    ${r.eventType ? `<span class="pill" style="background:#e0e7ff;color:#3730a3;font-size:10px;padding:1px 6px;">🎭 ${esc(r.eventType)}</span>` : ''}
                   </div>
-                  <div class="schedule-card-amount-box">
+                  <div class="schedule-card-amount-box" style="text-align:right;">
                     <strong class="schedule-card-amount">${money(settled)}</strong>
                     ${isBargained ? `<span class="bargain-badge font-10">(-${money(stdRate - settled)})</span>` : ''}
+                    <div class="font-11" style="margin-top:2px;display:flex;align-items:center;gap:5px;justify-content:flex-end;">
+                      ${expenditure > 0 ? `<span style="color:#ef4444;" title="Gig Expenditure">Exp: ${money(expenditure)}</span> · ` : ''}
+                      <span style="color:${gigProfit >= 0 ? '#16a34a' : '#ef4444'};font-weight:700;" title="Net Profit">Profit: ${money(gigProfit)}</span>
+                    </div>
                   </div>
                 </div>
 
                 <div class="schedule-card-details-row">
                   <span class="schedule-detail-chip">👤 <strong>${esc(r.clientName)}</strong></span>
-                  <span class="schedule-detail-chip">⏱️ ${r.hours ? r.hours + ' hrs' : 'Full Day'}</span>
+                  <span class="schedule-detail-chip">⏱️ ${r.gigTime ? esc(r.gigTime) + ' · ' : ''}${r.hours ? r.hours + ' hrs' : 'Full Day'}</span>
                   ${advance > 0 && r.paymentStatus !== 'paid' ? `<span class="schedule-detail-chip advance">Adv: ${money(advance)} · Due: ${money(balance)}</span>` : ''}
-                  ${r.notes ? `<span class="schedule-detail-chip muted font-11">📍 ${esc(r.notes)}</span>` : ''}
+                  ${(r.location || r.notes) ? `<span class="schedule-detail-chip muted font-11">📍 ${esc(r.location || r.notes)}</span>` : ''}
                 </div>
               </div>
 
               <div class="schedule-card-actions-col">
+                <button type="button" class="small-btn emerald" data-rental-whatsapp="${r.id}" title="Copy formatted WhatsApp message for this gig">💬 WhatsApp</button>
                 <button type="button" class="small-btn" data-rental-details="${r.id}" title="View Details">👁️ Details</button>
                 <button type="button" class="small-btn" data-rental-edit="${r.id}" title="Edit Booking">✏️ Edit</button>
                 ${r.paymentStatus !== 'paid' ? `<button type="button" class="small-btn green" data-rental-mark-paid="${r.id}" title="Mark as fully paid">✓ Paid</button>` : ''}
@@ -3242,6 +3506,10 @@ function bindRentals() {
     openRentalBookingModal(null, b.dataset.calAdd);
   });
 
+  $$('[data-rental-whatsapp]').forEach(b => b.onclick = e => {
+    e.stopPropagation();
+    copyRentalWhatsAppMessage(b.dataset.rentalWhatsapp);
+  });
   $$('[data-rental-details]').forEach(b => b.onclick = e => {
     e.stopPropagation();
     openRentalDetailsModal(b.dataset.rentalDetails);
@@ -3268,6 +3536,10 @@ function openRentalDetailsModal(rentalId) {
   const isBargained = settled < stdRate && stdRate > 0;
   const advance = num(rental.advanceAmount) || 0;
   const balanceDue = Math.max(0, settled - advance);
+  const expenditure = num(rental.expenditure) || 0;
+  const gigProfit = settled - expenditure;
+  const profitMargin = settled > 0 ? Math.round((gigProfit / settled) * 100) : 0;
+  const waMsg = formatRentalWhatsAppMessage(rental);
 
   const modalHtml = `
     <div class="rental-detail-modal">
@@ -3276,7 +3548,7 @@ function openRentalDetailsModal(rentalId) {
           <span class="rental-detail-icon">📦</span>
           <div>
             <h3>${esc(rental.itemName)}</h3>
-            <span class="muted font-12">${fmtDate(rental.bookingDate)} · ${rental.hours ? rental.hours + ' hrs' : 'Full Day'}</span>
+            <span class="muted font-12">${fmtDate(rental.bookingDate)} · ${rental.gigTime ? esc(rental.gigTime) + ' · ' : ''}${rental.hours ? rental.hours + ' hrs' : 'Full Day'}</span>
           </div>
         </div>
         <div class="rental-detail-badges">
@@ -3291,11 +3563,19 @@ function openRentalDetailsModal(rentalId) {
           <strong class="rental-detail-value">${esc(rental.clientName)}</strong>
         </div>
         <div class="rental-detail-field">
-          <span class="rental-detail-label">Booking Date</span>
-          <strong class="rental-detail-value">${fmtDate(rental.bookingDate)}</strong>
+          <span class="rental-detail-label">Event Type</span>
+          <strong class="rental-detail-value">${esc(rental.eventType || 'Event / Gig')}</strong>
         </div>
         <div class="rental-detail-field">
-          <span class="rental-detail-label">Standard Rate</span>
+          <span class="rental-detail-label">Booking Date & Time</span>
+          <strong class="rental-detail-value">${fmtDate(rental.bookingDate)}${rental.gigTime ? ` at ${esc(rental.gigTime)}` : ''}</strong>
+        </div>
+        <div class="rental-detail-field">
+          <span class="rental-detail-label">Location / Venue</span>
+          <strong class="rental-detail-value">${esc(rental.location || rental.notes || '—')}</strong>
+        </div>
+        <div class="rental-detail-field">
+          <span class="rental-detail-label">Standard Catalog Rate</span>
           <span class="rental-detail-value muted">${stdRate ? money(stdRate) : '—'}</span>
         </div>
         <div class="rental-detail-field">
@@ -3312,12 +3592,37 @@ function openRentalDetailsModal(rentalId) {
           <strong class="rental-detail-value" style="color:${balanceDue > 0 ? '#ef4444' : '#16a34a'};">${balanceDue > 0 ? money(balanceDue) : 'Cleared ✓'}</strong>
         </div>
         <div class="rental-detail-field">
+          <span class="rental-detail-label">Gig Expenditure</span>
+          <strong class="rental-detail-value" style="color:${expenditure > 0 ? '#dc2626' : '#64748b'};">${money(expenditure)}</strong>
+          ${rental.expenseNotes ? `<small class="font-11 muted">(${esc(rental.expenseNotes)})</small>` : ''}
+        </div>
+        <div class="rental-detail-field">
+          <span class="rental-detail-label">Gig Net Profit</span>
+          <strong class="rental-detail-value" style="color:${gigProfit >= 0 ? '#16a34a' : '#ef4444'};font-size:15px;">${money(gigProfit)}</strong>
+          <small class="font-11" style="color:${gigProfit >= 0 ? '#16a34a' : '#ef4444'};font-weight:600;">(${profitMargin}% margin)</small>
+        </div>
+        <div class="rental-detail-field">
           <span class="rental-detail-label">Expected Payment Inflow</span>
           <span class="rental-detail-value">${fmtDate(rental.expectedPaymentDate || rental.bookingDate)}</span>
         </div>
         <div class="rental-detail-field">
-          <span class="rental-detail-label">Venue / Setup Notes</span>
-          <span class="rental-detail-value">${esc(rental.notes || 'No venue or notes recorded')}</span>
+          <span class="rental-detail-label">Setup Notes</span>
+          <span class="rental-detail-value">${esc(rental.notes || 'None')}</span>
+        </div>
+      </div>
+
+      <div class="rental-whatsapp-box">
+        <div class="rental-whatsapp-header">
+          <div style="display:flex;align-items:center;gap:6px;">
+            <span style="font-size:16px;">📲</span>
+            <strong>WhatsApp Message Auto-Generator</strong>
+          </div>
+          <span class="muted font-11">Ready to copy & paste or share directly with client / crew</span>
+        </div>
+        <textarea class="rental-whatsapp-preview" id="rentalWhatsAppPreview" readonly rows="8">${esc(waMsg)}</textarea>
+        <div class="rental-whatsapp-actions">
+          <button type="button" class="small-btn green" id="copyRentalWhatsAppBtn" style="font-weight:700;">📋 Copy WhatsApp Message</button>
+          <button type="button" class="small-btn emerald" id="openRentalWhatsAppBtn">💬 Open in WhatsApp</button>
         </div>
       </div>
     </div>
@@ -3338,6 +3643,12 @@ function openRentalDetailsModal(rentalId) {
 
   modal(`Rental Booking · ${rental.itemName}`, modalHtml, footerHtml, true);
 
+  $('#copyRentalWhatsAppBtn')?.addEventListener('click', () => {
+    copyRentalWhatsAppMessage(rental.id);
+  });
+  $('#openRentalWhatsAppBtn')?.addEventListener('click', () => {
+    shareRentalWhatsApp(rental.id);
+  });
   $('#rentalDetailDeleteBtn')?.addEventListener('click', () => {
     deleteRentalBooking(rental.id);
   });
@@ -3365,11 +3676,19 @@ function openRentalBookingModal(rentalId = null, prefilledDate = null, prefilled
   const defaultSettled = rental ? (rental.settledAmount != null ? rental.settledAmount : defaultRate) : defaultRate;
   const defaultClient = rental ? rental.clientName : '';
   const defaultHours = rental ? (rental.hours || 8) : 8;
+  const defaultEventType = rental ? (rental.eventType || 'Wedding') : 'Wedding';
+  const defaultGigTime = rental ? (rental.gigTime || '') : '';
+  const defaultLocation = rental ? (rental.location || '') : '';
+  const defaultExpenditure = rental ? (rental.expenditure || 0) : 0;
+  const defaultExpenseNotes = rental ? (rental.expenseNotes || '') : '';
   const defaultPaymentStatus = rental ? (rental.paymentStatus || 'pending') : 'pending';
   const defaultAdvance = rental ? (rental.advanceAmount || 0) : 0;
   const defaultExpectedDate = rental ? (rental.expectedPaymentDate || defaultDate) : defaultDate;
   const defaultNotes = rental ? (rental.notes || '') : '';
   const defaultStatus = rental ? (rental.status || 'booked') : 'booked';
+
+  const initialProfit = defaultSettled - defaultExpenditure;
+  const initialMargin = defaultSettled > 0 ? Math.round((initialProfit / defaultSettled) * 100) : 0;
 
   const modalHtml = `
     <form id="rentalBookingForm" class="rental-modal-form">
@@ -3397,12 +3716,12 @@ function openRentalBookingModal(rentalId = null, prefilledDate = null, prefilled
 
         <div class="form-grid-2">
           <label class="form-group">
-            <span class="form-label">Client / Individual Customer Name <strong class="req">*</strong></span>
+            <span class="form-label">Client / Customer Name <strong class="req">*</strong></span>
             <input type="text" id="rentalClientName" class="form-control" placeholder="e.g. Rahul Sharma or Event Company" value="${esc(defaultClient)}" required list="rentalClientList" autocomplete="off">
             <datalist id="rentalClientList">
               ${data.clients.map(c => `<option value="${esc(c.name)}">`).join('')}
             </datalist>
-            <span class="form-hint">Type any individual person or pick a client (won't affect worksheet tabs)</span>
+            <span class="form-hint">Type any individual person or pick a client</span>
           </label>
 
           <label class="form-group">
@@ -3413,7 +3732,48 @@ function openRentalBookingModal(rentalId = null, prefilledDate = null, prefilled
       </div>
 
       <div class="rental-form-section">
-        <div class="rental-form-section-title">💰 Pricing, Duration & Status</div>
+        <div class="rental-form-section-title">🎭 Gig Logistics, Venue & Schedule</div>
+
+        <div class="form-grid-2">
+          <label class="form-group">
+            <span class="form-label">Event Type</span>
+            <select id="rentalEventType" class="form-control">
+              <option value="Wedding" ${defaultEventType === 'Wedding' ? 'selected' : ''}>💍 Wedding</option>
+              <option value="Sangeet / Mehendi" ${defaultEventType === 'Sangeet / Mehendi' ? 'selected' : ''}>💃 Sangeet / Mehendi</option>
+              <option value="Reception" ${defaultEventType === 'Reception' ? 'selected' : ''}>🥂 Reception</option>
+              <option value="Corporate Event" ${defaultEventType === 'Corporate Event' ? 'selected' : ''}>🏢 Corporate Event</option>
+              <option value="Birthday Party" ${defaultEventType === 'Birthday Party' ? 'selected' : ''}>🎂 Birthday Party</option>
+              <option value="Photo / Video Shoot" ${defaultEventType === 'Photo / Video Shoot' ? 'selected' : ''}>📸 Photo / Video Shoot</option>
+              <option value="Concert / Live Gig" ${defaultEventType === 'Concert / Live Gig' ? 'selected' : ''}>🎸 Concert / Live Gig</option>
+              <option value="Private Party" ${defaultEventType === 'Private Party' ? 'selected' : ''}>🎉 Private Party</option>
+              <option value="Other" ${defaultEventType === 'Other' ? 'selected' : ''}>✨ Other Event</option>
+            </select>
+          </label>
+
+          <label class="form-group">
+            <span class="form-label">Time of Gig <small class="form-sublabel">(e.g. 6:00 PM or 18:00 - 23:00)</small></span>
+            <input type="text" id="rentalGigTime" class="form-control" placeholder="e.g. 6:00 PM or 18:00 - 23:00" value="${esc(defaultGigTime)}">
+          </label>
+        </div>
+
+        <div class="form-grid-2">
+          <label class="form-group">
+            <span class="form-label">Location / Venue Name & Address</span>
+            <input type="text" id="rentalLocation" class="form-control" placeholder="e.g. Taj West End, Grand Ballroom, Bengaluru" value="${esc(defaultLocation)}">
+          </label>
+
+          <label class="form-group">
+            <span class="form-label">Duration Booked</span>
+            <div class="input-with-suffix">
+              <input type="number" id="rentalHours" class="form-control-nested" min="1" max="168" value="${defaultHours}" placeholder="8">
+              <span class="suffix">hours</span>
+            </div>
+          </label>
+        </div>
+      </div>
+
+      <div class="rental-form-section">
+        <div class="rental-form-section-title">💰 Pricing, Advance & Status</div>
 
         <div class="form-grid-2">
           <label class="form-group">
@@ -3425,23 +3785,15 @@ function openRentalBookingModal(rentalId = null, prefilledDate = null, prefilled
           </label>
 
           <label class="form-group">
-            <span class="form-label">Hours Booked</span>
-            <div class="input-with-suffix">
-              <input type="number" id="rentalHours" class="form-control-nested" min="1" max="168" value="${defaultHours}" placeholder="8">
-              <span class="suffix">hours</span>
-            </div>
-          </label>
-        </div>
-
-        <div class="form-grid-2">
-          <label class="form-group">
             <span class="form-label">Agreed / Settled Amount <strong class="req">*</strong> <small class="form-sublabel">(if bargained, adjust here)</small></span>
             <div class="input-with-prefix">
               <span class="prefix">₹</span>
               <input type="number" id="rentalSettledAmount" class="form-control-nested" value="${defaultSettled}" min="0" step="1" required>
             </div>
           </label>
+        </div>
 
+        <div class="form-grid-2">
           <label class="form-group">
             <span class="form-label">Booking Status</span>
             <select id="rentalBookingStatus" class="form-control">
@@ -3451,9 +3803,7 @@ function openRentalBookingModal(rentalId = null, prefilledDate = null, prefilled
               <option value="cancelled" ${defaultStatus === 'cancelled' ? 'selected' : ''}>✕ Cancelled</option>
             </select>
           </label>
-        </div>
 
-        <div class="form-grid-2">
           <label class="form-group">
             <span class="form-label">Payment Status</span>
             <select id="rentalPaymentStatus" class="form-control">
@@ -3462,7 +3812,9 @@ function openRentalBookingModal(rentalId = null, prefilledDate = null, prefilled
               <option value="paid" ${defaultPaymentStatus === 'paid' ? 'selected' : ''}>✓ Fully Paid</option>
             </select>
           </label>
+        </div>
 
+        <div class="form-grid-2">
           <label class="form-group" id="rentalAdvanceGroup" style="${defaultPaymentStatus === 'advance' ? '' : 'display:none;'}">
             <span class="form-label">Advance Amount Received</span>
             <div class="input-with-prefix">
@@ -3470,21 +3822,44 @@ function openRentalBookingModal(rentalId = null, prefilledDate = null, prefilled
               <input type="number" id="rentalAdvanceAmount" class="form-control-nested" value="${defaultAdvance}" min="0" step="1">
             </div>
           </label>
-        </div>
-      </div>
 
-      <div class="rental-form-section">
-        <div class="rental-form-section-title">📍 Logistics & Expected Cashflow</div>
-
-        <div class="form-grid-2">
           <label class="form-group">
             <span class="form-label">Expected Payment Date <small class="form-sublabel">(When money will come in)</small></span>
             <input type="date" id="rentalExpectedPayDate" class="form-control" value="${defaultExpectedDate}">
           </label>
+        </div>
+      </div>
+
+      <div class="rental-form-section">
+        <div class="rental-form-section-title">💸 Gig Expenditure & Profit Tracking</div>
+
+        <div class="form-grid-2">
+          <label class="form-group">
+            <span class="form-label">Total Gig Expenditure <small class="form-sublabel">(Transport, crew, fuel, sub-hire)</small></span>
+            <div class="input-with-prefix">
+              <span class="prefix">₹</span>
+              <input type="number" id="rentalExpenditure" class="form-control-nested" value="${defaultExpenditure}" min="0" step="1" placeholder="e.g. 1500">
+            </div>
+          </label>
 
           <label class="form-group">
-            <span class="form-label">Notes / Venue / Location</span>
-            <input type="text" id="rentalNotes" class="form-control" placeholder="Setup location, contact person, pickup time..." value="${esc(defaultNotes)}">
+            <span class="form-label">Expense Notes / Breakdown</span>
+            <input type="text" id="rentalExpenseNotes" class="form-control" placeholder="e.g. Transport ₹600 + Assistant ₹900" value="${esc(defaultExpenseNotes)}">
+          </label>
+        </div>
+
+        <div id="rentalLiveProfitStrip" class="rental-profit-strip ${initialProfit >= 0 ? '' : 'negative'}">
+          <span>Agreed: <strong>₹${Number(defaultSettled).toLocaleString('en-IN')}</strong> &minus; Expenditure: <strong>₹${Number(defaultExpenditure).toLocaleString('en-IN')}</strong></span>
+          <span>Net Profit: <strong style="font-size:14px;color:${initialProfit >= 0 ? '#16a34a' : '#dc2626'};">₹${Number(initialProfit).toLocaleString('en-IN')}</strong> <small>(${initialMargin}% margin)</small></span>
+        </div>
+      </div>
+
+      <div class="rental-form-section">
+        <div class="rental-form-section-title">📝 Additional Notes & Instructions</div>
+        <div class="form-row">
+          <label class="form-group">
+            <span class="form-label">Setup Notes / Crew Instructions</span>
+            <input type="text" id="rentalNotes" class="form-control" placeholder="Pickup instructions, contact numbers, stage notes..." value="${esc(defaultNotes)}">
           </label>
         </div>
       </div>
@@ -3515,12 +3890,28 @@ function bindRentalBookingModalEvents(rental) {
   const customInput = $('#rentalCustomItemName');
   const rateInput = $('#rentalStandardRate');
   const settledInput = $('#rentalSettledAmount');
+  const expInput = $('#rentalExpenditure');
   const dateInput = $('#rentalBookingDate');
   const conflictNotice = $('#rentalConflictNotice');
   const payStatusSelect = $('#rentalPaymentStatus');
   const advanceGroup = $('#rentalAdvanceGroup');
   const advanceInput = $('#rentalAdvanceAmount');
   const catalog = data.rentalItems || [];
+
+  function updateLiveProfit() {
+    const settled = num(settledInput?.value) || 0;
+    const exp = num(expInput?.value) || 0;
+    const profit = settled - exp;
+    const margin = settled > 0 ? Math.round((profit / settled) * 100) : 0;
+    const strip = $('#rentalLiveProfitStrip');
+    if (strip) {
+      strip.className = `rental-profit-strip ${profit >= 0 ? '' : 'negative'}`;
+      strip.innerHTML = `
+        <span>Agreed: <strong>₹${settled.toLocaleString('en-IN')}</strong> &minus; Expenditure: <strong>₹${exp.toLocaleString('en-IN')}</strong></span>
+        <span>Net Profit: <strong style="font-size:14px;color:${profit >= 0 ? '#16a34a' : '#dc2626'};">₹${profit.toLocaleString('en-IN')}</strong> <small>(${margin}% margin)</small></span>
+      `;
+    }
+  }
 
   function updateItemRate() {
     if (itemSelect.value === 'custom') {
@@ -3539,6 +3930,7 @@ function bindRentalBookingModalEvents(rental) {
         }
       }
     }
+    updateLiveProfit();
     checkConflictLive();
   }
 
@@ -3567,6 +3959,8 @@ function bindRentalBookingModalEvents(rental) {
   if (itemSelect) itemSelect.onchange = updateItemRate;
   if (customInput) customInput.oninput = checkConflictLive;
   if (dateInput) dateInput.onchange = checkConflictLive;
+  if (settledInput) settledInput.oninput = updateLiveProfit;
+  if (expInput) expInput.oninput = updateLiveProfit;
 
   if (payStatusSelect) {
     payStatusSelect.onchange = () => {
@@ -3582,6 +3976,7 @@ function bindRentalBookingModalEvents(rental) {
   }
 
   checkConflictLive();
+  updateLiveProfit();
 
   $('#cancelRentalModalBtn')?.addEventListener('click', closeModal);
 
@@ -3596,8 +3991,13 @@ function bindRentalBookingModalEvents(rental) {
     const clientName = $('#rentalClientName')?.value.trim();
     const bDate = dateInput?.value;
     const hours = num($('#rentalHours')?.value) || 8;
+    const eventType = $('#rentalEventType')?.value || 'Wedding';
+    const gigTime = $('#rentalGigTime')?.value.trim() || '';
+    const location = $('#rentalLocation')?.value.trim() || '';
     const stdRate = num(rateInput?.value) || 0;
     const settledAmount = num(settledInput?.value) || 0;
+    const expenditure = num(expInput?.value) || 0;
+    const expenseNotes = $('#rentalExpenseNotes')?.value.trim() || '';
     const bookingStatus = $('#rentalBookingStatus')?.value || 'booked';
     const paymentStatus = payStatusSelect?.value || 'pending';
     const advanceAmount = paymentStatus === 'advance' ? num(advanceInput?.value) : (paymentStatus === 'paid' ? settledAmount : 0);
@@ -3623,8 +4023,13 @@ function bindRentalBookingModalEvents(rental) {
       bookingDate: bDate,
       endDate: bDate,
       hours,
+      eventType,
+      gigTime,
+      location,
       standardRate: stdRate,
       settledAmount,
+      expenditure,
+      expenseNotes,
       status: bookingStatus,
       paymentStatus,
       advanceAmount,
@@ -10316,7 +10721,7 @@ async function flushPending() {
         if (ts < pushCutoff) recentLocalPushes.delete(k);
       }
     }
-    if ((data.tasksPendingSync || data.activityLogPendingSync) && data.settings.workspaceId && clientApi) {
+    if ((data.tasksPendingSync || data.activityLogPendingSync || data.rentalsPendingSync) && data.settings.workspaceId && clientApi) {
       try {
         data.settings.seller = data.settings.seller || {};
         if (data.tasksPendingSync) {
@@ -10326,11 +10731,17 @@ async function flushPending() {
         if (data.activityLogPendingSync) {
           data.settings.seller.activity_log = (data.activityLog || []).slice(0, 500);
         }
+        if (data.rentalsPendingSync) {
+          data.settings.seller.rentals = (data.rentals || []).slice(0, 500);
+          data.settings.seller.rental_items = (data.rentalItems || []).slice(0, 200);
+          data.settings.seller.deleted_rental_ids = (data.deletedRentalIds || []).slice(-250);
+        }
         await clientApi.from('workspaces').update({ business: data.settings.seller }).eq('id', data.settings.workspaceId);
         data.tasksPendingSync = false;
         data.activityLogPendingSync = false;
+        data.rentalsPendingSync = false;
       } catch (err) {
-        console.warn('Notice board flush sync warning:', err);
+        console.warn('Workspace business flush sync warning:', err);
       }
     }
     successful=true;
@@ -10396,23 +10807,47 @@ async function pullRemote(){
   if (Array.isArray(w.data?.business?.activity_log)) {
     mergeRemoteActivityLog(w.data.business.activity_log);
   }
+  if (Array.isArray(w.data?.business?.deleted_rental_ids)) {
+    data.deletedRentalIds = data.deletedRentalIds || [];
+    for (const did of w.data.business.deleted_rental_ids) {
+      if (!data.deletedRentalIds.includes(did)) data.deletedRentalIds.push(did);
+    }
+    const delSet = new Set(data.deletedRentalIds);
+    data.rentals = (data.rentals || []).filter(r => !delSet.has(r.id));
+  }
   if (Array.isArray(w.data?.business?.rentals)) {
     data.rentals = data.rentals || [];
-    const knownR = new Set(data.rentals.map(r => r.id));
-    for (const r of w.data.business.rentals) {
-      if (!knownR.has(r.id)) {
-        data.rentals.push(r);
-        knownR.add(r.id);
+    const delSet = new Set(data.deletedRentalIds || []);
+    const localMap = new Map(data.rentals.map(r => [r.id, r]));
+    for (const remoteR of w.data.business.rentals) {
+      if (delSet.has(remoteR.id)) continue;
+      const localR = localMap.get(remoteR.id);
+      if (!localR) {
+        data.rentals.push(remoteR);
+        localMap.set(remoteR.id, remoteR);
+      } else {
+        const remoteTime = new Date(remoteR.updatedAt || 0).getTime();
+        const localTime = new Date(localR.updatedAt || 0).getTime();
+        if (remoteTime > localTime) {
+          Object.assign(localR, remoteR);
+        }
       }
     }
   }
   if (Array.isArray(w.data?.business?.rental_items)) {
     data.rentalItems = data.rentalItems || [];
-    const knownI = new Set(data.rentalItems.map(i => i.id));
-    for (const i of w.data.business.rental_items) {
-      if (!knownI.has(i.id)) {
-        data.rentalItems.push(i);
-        knownI.add(i.id);
+    const localMap = new Map(data.rentalItems.map(i => [i.id, i]));
+    for (const remoteI of w.data.business.rental_items) {
+      const localI = localMap.get(remoteI.id);
+      if (!localI) {
+        data.rentalItems.push(remoteI);
+        localMap.set(remoteI.id, remoteI);
+      } else {
+        const remoteTime = new Date(remoteI.updatedAt || 0).getTime();
+        const localTime = new Date(localI.updatedAt || 0).getTime();
+        if (remoteTime > localTime) {
+          Object.assign(localI, remoteI);
+        }
       }
     }
   }
@@ -10535,6 +10970,11 @@ function subscribe(){
   channel.on('broadcast', { event: 'activity_log_update' }, async ({ payload }) => {
     if (!payload || payload.senderId === currentUserId()) return;
     handleIncomingActivityLogUpdate(payload);
+  });
+
+  channel.on('broadcast', { event: 'rental_update' }, async ({ payload }) => {
+    if (!payload || payload.senderId === currentUserId()) return;
+    handleIncomingRentalUpdate(payload);
   });
 
   channel.on('presence', { event: 'join' }, async ({ newPresences }) => {

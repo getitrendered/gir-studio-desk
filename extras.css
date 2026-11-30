@@ -6252,6 +6252,15 @@ table.sheet input[data-blank-cell="advanceAmount"] {
   color: #065f46;
 }
 
+.rental-stat-pill.red {
+  background: #fef2f2;
+  border-color: #fca5a5;
+  color: #991b1b;
+}
+.rental-stat-pill.red .stat-lbl {
+  color: #b91c1c;
+}
+
 .rental-cal-actions-right {
   display: flex;
   align-items: center;
@@ -6497,6 +6506,56 @@ table.sheet input[data-blank-cell="advanceAmount"] {
   background: var(--blue, #168451);
   color: #ffffff;
   border-color: var(--blue, #168451);
+}
+
+.rental-stats-cards-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(180px, 1fr));
+  gap: 10px;
+  width: 100%;
+}
+
+.rental-stat-card {
+  background: var(--card-bg, #ffffff);
+  border: 1px solid var(--line, #e2e8f0);
+  border-radius: 8px;
+  padding: 10px 14px;
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+  box-shadow: 0 1px 3px rgba(0, 0, 0, 0.03);
+}
+
+.rental-stat-card .stat-card-label {
+  font-size: 11px;
+  font-weight: 700;
+  text-transform: uppercase;
+  color: #64748b;
+  letter-spacing: 0.4px;
+}
+
+.rental-stat-card .stat-card-value {
+  font-size: 17px;
+  font-weight: 800;
+  color: var(--ink, #0f172a);
+}
+
+.rental-stat-card .stat-card-sub {
+  font-size: 11px;
+  color: #94a3b8;
+}
+
+.rental-stat-card.green {
+  border-left: 4px solid #16a34a;
+}
+.rental-stat-card.red {
+  border-left: 4px solid #ef4444;
+}
+.rental-stat-card.emerald {
+  border-left: 4px solid #10b981;
+}
+.rental-stat-card.amber {
+  border-left: 4px solid #f59e0b;
 }
 
 .rental-schedule-cards-list {
@@ -6939,6 +6998,64 @@ table.sheet input[data-blank-cell="advanceAmount"] {
   color: var(--ink, #1e293b);
 }
 
+.rental-whatsapp-box {
+  background: var(--bg, #f8fafc);
+  border: 1.5px solid var(--line, #cbd5e1);
+  border-radius: 8px;
+  padding: 12px 14px;
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+
+.rental-whatsapp-header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+
+.rental-whatsapp-preview {
+  width: 100%;
+  font-family: inherit;
+  font-size: 11.5px;
+  line-height: 1.5;
+  background: #ffffff;
+  border: 1.5px solid #cbd5e1;
+  border-radius: 6px;
+  padding: 10px;
+  resize: vertical;
+  color: #0f172a;
+  box-sizing: border-box;
+}
+
+.rental-whatsapp-actions {
+  display: flex;
+  align-items: center;
+  justify-content: flex-end;
+  gap: 8px;
+}
+
+.rental-profit-strip {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  padding: 8px 12px;
+  background: #f0fdf4;
+  border: 1px solid #bbf7d0;
+  border-radius: 6px;
+  font-size: 12px;
+  font-weight: 600;
+  color: #166534;
+}
+
+.rental-profit-strip.negative {
+  background: #fef2f2;
+  border-color: #fecaca;
+  color: #991b1b;
+}
+
 /* Equipment Catalog Manager (Clean Redesign) */
 .rental-catalog-manager {
   display: flex;
@@ -7182,6 +7299,40 @@ table.sheet input[data-blank-cell="advanceAmount"] {
   background: #064e3b44;
   border-color: #10b981;
   color: #a7f3d0;
+}
+[data-theme="dark"] .rental-stat-pill.red {
+  background: #450a0a33;
+  border-color: #ef4444;
+  color: #fca5a5;
+}
+[data-theme="dark"] .rental-stat-pill.red .stat-lbl {
+  color: #f87171;
+}
+[data-theme="dark"] .rental-stat-card {
+  background: #111a24;
+  border-color: #1e293b;
+}
+[data-theme="dark"] .rental-stat-card .stat-card-value {
+  color: #f8fafc;
+}
+[data-theme="dark"] .rental-whatsapp-box {
+  background: #111a24;
+  border-color: #1e293b;
+}
+[data-theme="dark"] .rental-whatsapp-preview {
+  background: #0b131b;
+  border-color: #334155;
+  color: #f1f5f9;
+}
+[data-theme="dark"] .rental-profit-strip {
+  background: #064e3b33;
+  border-color: #059669;
+  color: #6ee7b7;
+}
+[data-theme="dark"] .rental-profit-strip.negative {
+  background: #450a0a33;
+  border-color: #ef4444;
+  color: #fca5a5;
 }
 [data-theme="dark"] .catalog-table th {
   background: #0f172a;
