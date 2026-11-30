@@ -73,7 +73,7 @@ if (typeof window !== 'undefined' && window.matchMedia) {
     });
   } catch {}
 }
-let data = structuredClone(defaults), tab = 'sheet', lastRenderedTab = null, lastRenderedClient = null, activeClient = null, selected = new Set(), selectionAnchor = null, selectionCell = null, collapsedGroups = new Set(), blankRows = 25, highlightUser = null, filter = 'all', clientApi = null, session = null, channel = null, syncing = false, toastTimer, syncTimer, lastSyncTime = Date.now(), importPreview = null, previewClientIndex = 0, migrating = false;
+let data = structuredClone(defaults), tab = 'sheet', lastRenderedTab = null, lastRenderedClient = null, activeClient = null, selected = new Set(), selectionAnchor = null, selectionCell = null, collapsedGroups = new Set(), blankRows = 25, highlightUser = null, filter = 'all', clientApi = null, session = null, channel = null, syncing = false, flushing = false, flushQueued = false, activeFlushPromise = null, pulling = false, pullQueued = false, activePullPromise = null, syncRetryCount = 0, toastTimer, syncTimer, lastSyncTime = Date.now(), importPreview = null, previewClientIndex = 0, migrating = false;
 let goalFilter = 'active', goalSearchQuery = '';
 const recentLocalPushes = new Map();
 let isDeferredRemotePull = false;
@@ -217,8 +217,19 @@ function saveImmediate() {
     return window.desk.write(data).catch(e => toast('Could not save locally: ' + e.message));
   }
 }
-function enqueue(table,id) { const key=table+':'+id; if(!data.pending.some(p=>p.key===key))data.pending.push({key,table,id}); }
-function scheduleSync(){if(!clientApi||!session||!data.settings.workspaceId)return;clearTimeout(syncTimer);syncTimer=setTimeout(()=>flushPending().catch(e=>toast('Sync waiting: '+e.message)),800);}
+function enqueue(table,id,preserveUpdatedAt=false) {
+  const key=table+':'+id;
+  if(!data.pending.some(p=>p.key===key))data.pending.push({key,table,id});
+  if(!preserveUpdatedAt && table==='items'){
+    const rec=(data.items||[]).find(x=>x.id===id);
+    if(rec)rec.updatedAt=new Date().toISOString();
+  }
+}
+function scheduleSync(delay=800){
+  if(!clientApi||!session||!data.settings.workspaceId)return;
+  clearTimeout(syncTimer);
+  syncTimer=setTimeout(()=>flushPending().catch(e=>toast('Sync waiting: '+e.message)),delay);
+}
 function queue(table, id) { enqueue(table,id); save(); scheduleSync(); }
 function mutate(table, record) { record.updatedAt = new Date().toISOString(); const list = data[table]; const ix = list.findIndex(x => x.id === record.id); if (ix < 0) list.push(record); else list[ix] = record; queue(table, record.id); render(); }
 function currentClient() { return data.clients.find(c => c.id === activeClient); }
@@ -7337,7 +7348,8 @@ function bulkSetStatus(next,idsOverride=null,context=null,customPaidDate=null) {
   const invoices=data.invoices.filter(inv=>(inv.itemIds||[]).some(id=>ids.has(id)));
   if(invoices.some(inv=>next!=='paid'||(inv.status==='issued'&&!(inv.itemIds||[]).every(id=>ids.has(id)||(data.items.find(x=>x.id===id)?.status==='paid'))))){toast('Select every row on an invoice to mark it Paid; use invoice payment tracking for other changes');return;}
   const paidDay=(next==='paid'&&customPaidDate&&/^\d{4}-\d{2}-\d{2}/.test(customPaidDate))?customPaidDate.slice(0,10):today();
-  const stamp=(next==='paid'&&customPaidDate)?(paidDay+'T12:00:00.000Z'):new Date().toISOString();
+  const paidStamp=(next==='paid'&&customPaidDate)?(paidDay+'T12:00:00.000Z'):new Date().toISOString();
+  const nowStamp=new Date().toISOString();
   if(next==='paid'){
     const invoiced=new Set(invoices.flatMap(inv=>inv.itemIds||[]));
     for(const inv of invoices){
@@ -7346,25 +7358,25 @@ function bulkSetStatus(next,idsOverride=null,context=null,customPaidDate=null) {
         if(r){
           r.receivedOn=paidDay;
           r.receivedMonth=paidDay.slice(0,7)+'-01';
-          r.receivedAt=stamp;
+          r.receivedAt=paidStamp;
           enqueue('receipts',r.id);
         } else {
-          createReceipt(inv.clientId,Math.max(0,num(inv.finalAmount)-invoiceAdvance(inv)),`Invoice ${inv.number}`,'invoice',inv.id,stamp);
+          createReceipt(inv.clientId,Math.max(0,num(inv.finalAmount)-invoiceAdvance(inv)),`Invoice ${inv.number}`,'invoice',inv.id,paidStamp);
         }
-        inv.status='paid';inv.paidAt=paidDay;inv.paidAtTs=stamp;inv.updatedAt=stamp;enqueue('invoices',inv.id);
+        inv.status='paid';inv.paidAt=paidDay;inv.paidAtTs=paidStamp;inv.updatedAt=nowStamp;enqueue('invoices',inv.id);
       }
     }
     for(const item of items){
       if(item.status!=='paid'||customPaidDate){
         item.paidAt=paidDay;
-        item.paidAtTs=stamp;
+        item.paidAtTs=paidStamp;
       }
       item.status='paid';
-      item.updatedAt=stamp;
+      item.updatedAt=nowStamp;
       enqueue('items',item.id);
     }
     const nonInvoicedItems=items.filter(i=>!invoiced.has(i.id));
-    recordPaidItems(nonInvoicedItems,context,stamp);
+    recordPaidItems(nonInvoicedItems,context,paidStamp);
   } else {
     const affectedDealIds = new Set();
     const affectedProjectIds = new Set();
@@ -7377,7 +7389,7 @@ function bulkSetStatus(next,idsOverride=null,context=null,customPaidDate=null) {
       item.paidAt=null;
       item.paidAtTs=null;
       item.status=status;
-      item.updatedAt=stamp;
+      item.updatedAt=nowStamp;
       enqueue('items',item.id);
 
       if(wasPaid){
@@ -7389,8 +7401,8 @@ function bulkSetStatus(next,idsOverride=null,context=null,customPaidDate=null) {
         }
       }
     }
-    for(const gid of affectedDealIds) syncDealReceipt(gid, stamp);
-    for(const pid of affectedProjectIds) syncProjectReceipt(pid, stamp);
+    for(const gid of affectedDealIds) syncDealReceipt(gid, nowStamp);
+    for(const pid of affectedProjectIds) syncProjectReceipt(pid, nowStamp);
   }
   const client = data.clients?.find(c => c.id === (items[0]?.clientId || activeClient));
   if (typeof logActivity === 'function') {
@@ -10835,10 +10847,17 @@ function setupSupabase() {
   if(!data.settings.url||!data.settings.key){authLoading=false;accessError='Supabase connection is unavailable';render();return;}
   try {
     clientApi=supabase.createClient(data.settings.url,data.settings.key,{auth:{persistSession:true,autoRefreshToken:true}});
-    clientApi.auth.onAuthStateChange((_event,s)=>{
+    clientApi.auth.onAuthStateChange((event,s)=>{
       const changed=session?.user?.id!==s?.user?.id;session=s;authLoading=false;
       if(!s){workspaceReady=false;render();return;}
+      if(s.access_token && clientApi.realtime?.setAuth){
+        try{clientApi.realtime.setAuth(s.access_token);}catch{}
+      }
       if(changed||!workspaceReady){workspaceReady=false;render();setTimeout(()=>resolveWorkspace(),0);}
+      else if(event==='TOKEN_REFRESHED'){
+        if(data.pending?.length||data.pendingDeletes?.length)scheduleSync(200);
+        if(!channel||channel.state!=='joined')subscribe();
+      }
     });
     clientApi.auth.getSession().then(({data:d,error})=>{authLoading=false;if(error){accessError=error.message;render();return;}session=d.session;if(session){workspaceReady=false;render();resolveWorkspace();}else render();});
   } catch(e){authLoading=false;accessError='Supabase connection failed: '+e.message;render();}
@@ -10919,216 +10938,356 @@ function signUpDialog() {
 async function signOut(){if(clientApi)await clientApi.auth.signOut();session=null;workspaceReady=false;data.settings.workspaceId='';accessMode='signin';save();render();toast('Signed out');}
 async function createWorkspace(){if(!clientApi||!session){toast('Sign in first');return;}if(data.settings.workspaceId){toast('Already in a workspace');return;}const id=uid(),code=crypto.randomUUID().replaceAll('-','').slice(0,12).toUpperCase();const {error}=await clientApi.from('workspaces').insert({id,owner_id:session.user.id,name:'GIR Studio',join_code:code,business:data.settings.seller});if(error){toast(error.message);return;}const m=await clientApi.from('members').insert({workspace_id:id,user_id:session.user.id,display_name:data.settings.displayName,avatar_data:data.settings.avatarData||''});if(m.error){toast(m.error.message);return;}data.settings.workspaceId=id;data.settings.joinCode=code;save();render();await syncNow();toast('Workspace created. Share code '+code);}
 function joinDialog(){if(!clientApi||!session){toast('Sign in first');return;}modal('Join a workspace','<p>Enter the code shown on the first PC in Settings.</p><div class="field"><label>Workspace code</label><input id="joinCode" maxlength="12"></div>','<div class="modal-actions"><button class="small-btn blue" id="doJoin">Join workspace</button></div>');$('#doJoin').onclick=async()=>{const {data:id,error}=await clientApi.rpc('join_workspace',{code:inputValue('joinCode'),name:data.settings.displayName});if(error){toast(error.message);return;}data.settings.workspaceId=id;save();closeModal();if(data.settings.avatarData)await clientApi.from('members').update({avatar_data:data.settings.avatarData}).eq('workspace_id',id).eq('user_id',session.user.id);await syncNow();toast('Joined workspace');};}
-async function flushPending() {
-  if(syncing||!clientApi||!data.settings.workspaceId)return;
-  await ensureActiveSession();
-  if(!session)return;
-  syncing=true;let successful=false;
-  try {
-    if(Array.isArray(data.pendingDeletes)&&data.pendingDeletes.length){
-      const deletes=[...data.pendingDeletes];
-      for(const del of deletes){
-        const {error}=await clientApi.from(remoteTable[del.table]||del.table).delete().eq('id',del.id).eq('workspace_id',data.settings.workspaceId);
-        if(!error){data.pendingDeletes=data.pendingDeletes.filter(d=>!(d.table===del.table&&d.id===del.id));save();}
-      }
-    }
-    for(const table of ['clients','groups','projectGroups','items','invoices','receipts']) {
-      const queued=data.pending.filter(p=>p.table===table);
-      if(!queued.length) continue;
-      
-      const records = [];
-      const orphanedIds = new Set();
-      for (const p of queued) {
-        const rec = (data[table] || []).find(x => x.id === p.id);
-        if (rec) records.push(rec);
-        else orphanedIds.add(p.id);
-      }
-      
-      // Clear orphaned IDs that were already deleted or missing locally
-      if (orphanedIds.size > 0) {
-        data.pending = data.pending.filter(p => !(p.table === table && orphanedIds.has(p.id)));
-        save();
-      }
-
-      for(let start=0;start<records.length;start+=100){
-        const chunk=records.slice(start,start+100);
-        const {error}=await clientApi.from(remoteTable[table]).upsert(chunk.map(x=>remoteRow(table,x)),{onConflict:'id'});
-        if(error)throw error;
-        const now = Date.now();
-        for(const r of chunk) recentLocalPushes.set(`${table}:${r.id}`, now);
-        const ids=new Set(chunk.map(x=>x.id));
-        data.pending=data.pending.filter(p=>!(p.table===table&&ids.has(p.id)));
-      }
-      save();
-      const pushCutoff = Date.now() - 20000;
-      for (const [k, ts] of recentLocalPushes.entries()) {
-        if (ts < pushCutoff) recentLocalPushes.delete(k);
-      }
-    }
-    if ((data.tasksPendingSync || data.activityLogPendingSync || data.rentalsPendingSync) && data.settings.workspaceId && clientApi) {
-      try {
-        data.settings.seller = data.settings.seller || {};
-        if (data.tasksPendingSync) {
-          data.settings.seller.notice_board = (data.tasks || []).slice(0, 300);
-          data.settings.seller.deleted_task_ids = (data.deletedTaskIds || []).slice(-250);
-        }
-        if (data.activityLogPendingSync) {
-          data.settings.seller.activity_log = (data.activityLog || []).slice(0, 500);
-        }
-        if (data.rentalsPendingSync) {
-          data.settings.seller.rentals = (data.rentals || []).slice(0, 500);
-          data.settings.seller.rental_items = (data.rentalItems || []).slice(0, 200);
-          data.settings.seller.deleted_rental_ids = (data.deletedRentalIds || []).slice(-250);
-        }
-        await clientApi.from('workspaces').update({ business: data.settings.seller }).eq('id', data.settings.workspaceId);
-        data.tasksPendingSync = false;
-        data.activityLogPendingSync = false;
-        data.rentalsPendingSync = false;
-      } catch (err) {
-        console.warn('Workspace business flush sync warning:', err);
-      }
-    }
-    successful=true;
-  } finally { syncing=false; if(successful&&data.pending.length)scheduleSync(); }
-}
-async function fetchAll(table){let out=[];for(let start=0;;start+=1000){const {data:rows,error}=await clientApi.from(table).select('*').eq('workspace_id',data.settings.workspaceId).order('id').range(start,start+999);if(error)throw error;out.push(...rows);if(rows.length<1000)break;}return out;}
-async function pullRemote(){
-  if(!clientApi||!data.settings.workspaceId)return;
-  await ensureActiveSession();
-  if(!session)return;
-  const activeEditing = (typeof document !== 'undefined') && (
+function isSheetCellEditing() {
+  return (typeof document !== 'undefined') && Boolean(
     document.querySelector('input.editing, select.editing, [data-cell].editing, [data-blank-cell].editing') ||
     (document.activeElement?.matches?.('input[data-cell], input[data-blank-cell]') ? document.activeElement : null)
   );
+}
+function broadcastWorkspaceSync(tables = []) {
+  if (!channel || channel.state !== 'joined') return;
+  try {
+    channel.send({
+      type: 'broadcast',
+      event: 'workspace_sync',
+      payload: {
+        senderId: currentUserId(),
+        tables,
+        timestamp: Date.now()
+      }
+    });
+  } catch {}
+}
+async function flushPendingDeletes(tablesToFlush) {
+  if (!Array.isArray(data.pendingDeletes) || !data.pendingDeletes.length) return false;
+  let mutated = false;
+  for (const table of tablesToFlush) {
+    const ids = data.pendingDeletes.filter(d => d.table === table).map(d => d.id);
+    if (!ids.length) continue;
+    const remoteTbl = remoteTable[table] || table;
+    for (let start = 0; start < ids.length; start += 100) {
+      const chunkIds = ids.slice(start, start + 100);
+      const { error } = await clientApi.from(remoteTbl).delete().in('id', chunkIds).eq('workspace_id', data.settings.workspaceId);
+      if (!error) {
+        const deletedSet = new Set(chunkIds);
+        data.pendingDeletes = data.pendingDeletes.filter(d => !(d.table === table && deletedSet.has(d.id)));
+        mutated = true;
+        save();
+      } else {
+        for (const id of chunkIds) {
+          const single = await clientApi.from(remoteTbl).delete().eq('id', id).eq('workspace_id', data.settings.workspaceId);
+          if (!single.error) {
+            data.pendingDeletes = data.pendingDeletes.filter(d => !(d.table === table && d.id === id));
+            mutated = true;
+            save();
+          }
+        }
+      }
+    }
+  }
+  return mutated;
+}
+async function flushPending() {
+  if (!clientApi || !data.settings.workspaceId) return;
+  if (flushing) {
+    flushQueued = true;
+    return activeFlushPromise || undefined;
+  }
+  await ensureActiveSession();
+  if (!session) return;
+
+  flushing = true;
+  flushQueued = false;
+  updateSyncUI();
+
+  const run = (async () => {
+    let successful = false;
+    let didMutateRemote = false;
+    const touchedTables = [];
+    try {
+      // 1. Delete child/leaf rows before parent/item upserts
+      if (await flushPendingDeletes(['receipts', 'invoices', 'items'])) {
+        didMutateRemote = true;
+      }
+
+      // 2. Upsert parent -> child tables in topological dependency order
+      for (const table of ['clients', 'groups', 'projectGroups', 'items', 'invoices', 'receipts']) {
+        const queued = data.pending.filter(p => p.table === table);
+        if (!queued.length) continue;
+
+        const records = [];
+        const orphanedIds = new Set();
+        for (const p of queued) {
+          const rec = (data[table] || []).find(x => x.id === p.id);
+          if (rec) records.push(rec);
+          else orphanedIds.add(p.id);
+        }
+
+        if (orphanedIds.size > 0) {
+          data.pending = data.pending.filter(p => !(p.table === table && orphanedIds.has(p.id)));
+          save();
+        }
+
+        for (let start = 0; start < records.length; start += 100) {
+          const chunk = records.slice(start, start + 100);
+          const mappedRows = chunk.map(x => remoteRow(table, x));
+          const { error } = await clientApi.from(remoteTable[table]).upsert(mappedRows, { onConflict: 'id' });
+          if (error) throw error;
+          didMutateRemote = true;
+          touchedTables.push(table);
+          const now = Date.now();
+          chunk.forEach((r, idx) => {
+            recentLocalPushes.set(`${table}:${r.id}`, {
+              ts: now,
+              updatedAt: mappedRows[idx]?.updated_at || r.updatedAt || ''
+            });
+          });
+          const ids = new Set(chunk.map(x => x.id));
+          data.pending = data.pending.filter(p => !(p.table === table && ids.has(p.id)));
+        }
+        save();
+        const pushCutoff = Date.now() - 20000;
+        for (const [k, info] of recentLocalPushes.entries()) {
+          if ((info?.ts || 0) < pushCutoff) recentLocalPushes.delete(k);
+        }
+      }
+
+      // 3. Delete parent tables after item unlinks/upserts settle
+      if (await flushPendingDeletes(['groups', 'projectGroups', 'clients'])) {
+        didMutateRemote = true;
+      }
+
+      // 4. Merge & push shared workspace business metadata (Notice Board, Rentals, Activity Log)
+      if ((data.tasksPendingSync || data.activityLogPendingSync || data.rentalsPendingSync) && data.settings.workspaceId && clientApi) {
+        try {
+          const { data: latestWs } = await clientApi.from('workspaces').select('business').eq('id', data.settings.workspaceId).single();
+          const baseBusiness = (latestWs?.business && typeof latestWs.business === 'object')
+            ? { ...latestWs.business }
+            : { ...(data.settings.seller || {}) };
+          data.settings.seller = { ...baseBusiness, ...(data.settings.seller || {}) };
+          if (data.tasksPendingSync) {
+            if (Array.isArray(baseBusiness.deleted_task_ids)) recordDeletedTaskIds(baseBusiness.deleted_task_ids);
+            if (Array.isArray(baseBusiness.notice_board)) mergeRemoteNoticeBoard(baseBusiness.notice_board);
+            data.settings.seller.notice_board = (data.tasks || []).slice(0, 300);
+            data.settings.seller.deleted_task_ids = (data.deletedTaskIds || []).slice(-250);
+          }
+          if (data.activityLogPendingSync) {
+            if (Array.isArray(baseBusiness.activity_log)) mergeRemoteActivityLog(baseBusiness.activity_log);
+            data.settings.seller.activity_log = (data.activityLog || []).slice(0, 500);
+          }
+          if (data.rentalsPendingSync) {
+            if (Array.isArray(baseBusiness.deleted_rental_ids)) {
+              data.deletedRentalIds = Array.from(new Set([...(data.deletedRentalIds || []), ...baseBusiness.deleted_rental_ids]));
+            }
+            const delRentalSet = new Set(data.deletedRentalIds || []);
+            if (Array.isArray(baseBusiness.rentals)) {
+              const rMap = new Map((data.rentals || []).map(r => [r.id, r]));
+              for (const rr of baseBusiness.rentals) {
+                if (delRentalSet.has(rr.id)) continue;
+                const lr = rMap.get(rr.id);
+                if (!lr || new Date(rr.updatedAt || 0).getTime() > new Date(lr.updatedAt || 0).getTime()) {
+                  if (!lr) (data.rentals ||= []).push(rr);
+                  else Object.assign(lr, rr);
+                }
+              }
+              data.rentals = (data.rentals || []).filter(r => !delRentalSet.has(r.id));
+            }
+            data.settings.seller.rentals = (data.rentals || []).slice(0, 500);
+            data.settings.seller.rental_items = (data.rentalItems || []).slice(0, 200);
+            data.settings.seller.deleted_rental_ids = (data.deletedRentalIds || []).slice(-250);
+          }
+          const { error: bizErr } = await clientApi.from('workspaces').update({ business: data.settings.seller }).eq('id', data.settings.workspaceId);
+          if (!bizErr) {
+            data.tasksPendingSync = false;
+            data.activityLogPendingSync = false;
+            data.rentalsPendingSync = false;
+            didMutateRemote = true;
+          }
+        } catch (err) {
+          console.warn('Workspace business flush sync warning:', err);
+        }
+      }
+
+      if (didMutateRemote) {
+        lastSyncTime = Date.now();
+        broadcastWorkspaceSync([...new Set(touchedTables)]);
+      }
+      successful = true;
+      syncRetryCount = 0;
+    } catch (err) {
+      syncRetryCount = Math.min(syncRetryCount + 1, 5);
+      console.warn('flushPending retry scheduled:', err?.message || err);
+      scheduleSync(Math.min(30000, 1500 * Math.pow(2, syncRetryCount - 1)));
+      throw err;
+    } finally {
+      flushing = false;
+      activeFlushPromise = null;
+      updateSyncUI();
+      if (successful && (flushQueued || data.pending.length || (data.pendingDeletes && data.pendingDeletes.length))) {
+        flushQueued = false;
+        scheduleSync(150);
+      }
+    }
+  })();
+
+  activeFlushPromise = run;
+  return run;
+}
+async function fetchAll(table){let out=[];for(let start=0;;start+=1000){const {data:rows,error}=await clientApi.from(table).select('*').eq('workspace_id',data.settings.workspaceId).order('id').range(start,start+999);if(error)throw error;out.push(...rows);if(rows.length<1000)break;}return out;}
+async function pullRemote({ force = false } = {}){
+  if(!clientApi||!data.settings.workspaceId)return;
+  if(pulling){
+    pullQueued = true;
+    return activePullPromise || undefined;
+  }
+  await ensureActiveSession();
+  if(!session)return;
+  const activeEditing = !force && isSheetCellEditing();
   if (activeEditing && tab === 'sheet') {
     isDeferredRemotePull = true;
     return;
   }
-  const ws=data.settings.workspaceId;
-  const [w,m,...tables]=await Promise.all([
-    clientApi.from('workspaces').select('*').eq('id',ws).single(),
-    clientApi.from('members').select('*').eq('workspace_id',ws),
-    ...['clients','deal_groups','project_groups','work_items','invoices','payment_receipts'].map(fetchAll)
-  ]);
-  if(w.error)throw w.error;
-  if(m.error)throw m.error;
-  data.settings.joinCode=w.data.join_code;
-  if(w.data.business&&Object.keys(w.data.business).length){
-    const localAccounts=(data.settings.seller.bankAccounts||[]).slice();
-    const localActiveId=data.settings.seller.activeBankAccountId;
-    data.settings.seller={...defaults.settings.seller,...data.settings.seller,...w.data.business};
-    if(!w.data.business.bankAccounts?.length&&localAccounts.length){
-      data.settings.seller.bankAccounts=localAccounts;
-      data.settings.seller.activeBankAccountId=localActiveId||localAccounts[0].id;
-    }
-    if(!data.settings.workspaceId)data.settings.workspaceId=GIR_WORKSPACE_ID;
-    ensureBankAccounts();
-    syncActiveBankDetails();
-  }
-  data.members=(m?.data||[]).map(x=>({userId:x.user_id,displayName:x.display_name,avatarData:x.avatar_data||''}));
-  if (Array.isArray(w.data?.business?.chat_history)) {
-    data.chatMessages = data.chatMessages || [];
-    const knownIds = new Set(data.chatMessages.map(m => m.id));
-    let added = false;
-    for (const remoteMsg of w.data.business.chat_history) {
-      if (!knownIds.has(remoteMsg.id)) {
-        data.chatMessages.push(remoteMsg);
-        knownIds.add(remoteMsg.id);
-        added = true;
-      }
-    }
-    if (added) {
-      data.chatMessages.sort((a, b) => (a.timestamp || 0) - (b.timestamp || 0));
-    }
-  }
-  if (Array.isArray(w.data?.business?.deleted_task_ids)) {
-    recordDeletedTaskIds(w.data.business.deleted_task_ids);
-  }
-  if (Array.isArray(w.data?.business?.notice_board) || Array.isArray(w.data?.business?.tasks)) {
-    const remoteTasks = w.data.business.notice_board || w.data.business.tasks || [];
-    mergeRemoteNoticeBoard(remoteTasks);
-  }
-  if (Array.isArray(w.data?.business?.activity_log)) {
-    mergeRemoteActivityLog(w.data.business.activity_log);
-  }
-  if (Array.isArray(w.data?.business?.deleted_rental_ids)) {
-    data.deletedRentalIds = data.deletedRentalIds || [];
-    for (const did of w.data.business.deleted_rental_ids) {
-      if (!data.deletedRentalIds.includes(did)) data.deletedRentalIds.push(did);
-    }
-    const delSet = new Set(data.deletedRentalIds);
-    data.rentals = (data.rentals || []).filter(r => !delSet.has(r.id));
-  }
-  if (Array.isArray(w.data?.business?.rentals)) {
-    data.rentals = data.rentals || [];
-    const delSet = new Set(data.deletedRentalIds || []);
-    const localMap = new Map(data.rentals.map(r => [r.id, r]));
-    for (const remoteR of w.data.business.rentals) {
-      if (delSet.has(remoteR.id)) continue;
-      const localR = localMap.get(remoteR.id);
-      if (!localR) {
-        data.rentals.push(remoteR);
-        localMap.set(remoteR.id, remoteR);
-      } else {
-        const remoteTime = new Date(remoteR.updatedAt || 0).getTime();
-        const localTime = new Date(localR.updatedAt || 0).getTime();
-        if (remoteTime > localTime) {
-          Object.assign(localR, remoteR);
+  pulling = true;
+  pullQueued = false;
+  let shouldDeferRender = false;
+  const run = (async () => {
+    try {
+      const ws=data.settings.workspaceId;
+      const [w,m,...tables]=await Promise.all([
+        clientApi.from('workspaces').select('*').eq('id',ws).single(),
+        clientApi.from('members').select('*').eq('workspace_id',ws),
+        ...['clients','deal_groups','project_groups','work_items','invoices','payment_receipts'].map(fetchAll)
+      ]);
+      if(w.error)throw w.error;
+      if(m.error)throw m.error;
+      data.settings.joinCode=w.data.join_code;
+      if(w.data.business&&Object.keys(w.data.business).length){
+        const localAccounts=(data.settings.seller.bankAccounts||[]).slice();
+        const localActiveId=data.settings.seller.activeBankAccountId;
+        data.settings.seller={...defaults.settings.seller,...data.settings.seller,...w.data.business};
+        if(!w.data.business.bankAccounts?.length&&localAccounts.length){
+          data.settings.seller.bankAccounts=localAccounts;
+          data.settings.seller.activeBankAccountId=localActiveId||localAccounts[0].id;
         }
+        if(!data.settings.workspaceId)data.settings.workspaceId=GIR_WORKSPACE_ID;
+        ensureBankAccounts();
+        syncActiveBankDetails();
       }
-    }
-  }
-  if (Array.isArray(w.data?.business?.rental_items)) {
-    data.rentalItems = data.rentalItems || [];
-    const localMap = new Map(data.rentalItems.map(i => [i.id, i]));
-    for (const remoteI of w.data.business.rental_items) {
-      const localI = localMap.get(remoteI.id);
-      if (!localI) {
-        data.rentalItems.push(remoteI);
-        localMap.set(remoteI.id, remoteI);
-      } else {
-        const remoteTime = new Date(remoteI.updatedAt || 0).getTime();
-        const localTime = new Date(localI.updatedAt || 0).getTime();
-        if (remoteTime > localTime) {
-          Object.assign(localI, remoteI);
-        }
-      }
-    }
-  }
-  ['clients','groups','projectGroups','items','invoices','receipts'].forEach((table,k)=>{
-    const pending=new Set(data.pending.filter(p=>p.table===table).map(p=>p.id));
-    const pendingDeletes=new Set((data.pendingDeletes||[]).filter(p=>p.table===table).map(p=>p.id));
-    const locals=(data[table]||[]).filter(x=>pending.has(x.id));
-    const oldLocal = new Map((data[table]||[]).map(x=>[x.id,x]));
-    data[table]=(tables[k]||[]).filter(x=>!pendingDeletes.has(x.id)).map(x=>{
-      const remote = localRow(table,x);
-      if (table === 'items') {
-        const prev = oldLocal.get(remote.id);
-        if (prev && !pending.has(remote.id)) {
-          if (prev.updatedAt && remote.updatedAt && new Date(prev.updatedAt) > new Date(remote.updatedAt)) {
-            return prev;
+      data.members=(m?.data||[]).map(x=>({userId:x.user_id,displayName:x.display_name,avatarData:x.avatar_data||''}));
+      if (Array.isArray(w.data?.business?.chat_history)) {
+        data.chatMessages = data.chatMessages || [];
+        const knownIds = new Set(data.chatMessages.map(m => m.id));
+        let added = false;
+        for (const remoteMsg of w.data.business.chat_history) {
+          if (!knownIds.has(remoteMsg.id)) {
+            data.chatMessages.push(remoteMsg);
+            knownIds.add(remoteMsg.id);
+            added = true;
           }
-          if (num(prev.rate) > 0 && num(remote.rate) === 0) {
-            return { ...remote, rate: prev.rate, quotedTotal: prev.quotedTotal || (num(remote.quantity) * num(prev.rate)) };
+        }
+        if (added) {
+          data.chatMessages.sort((a, b) => (a.timestamp || 0) - (b.timestamp || 0));
+        }
+      }
+      if (Array.isArray(w.data?.business?.deleted_task_ids)) {
+        recordDeletedTaskIds(w.data.business.deleted_task_ids);
+      }
+      if (Array.isArray(w.data?.business?.notice_board) || Array.isArray(w.data?.business?.tasks)) {
+        const remoteTasks = w.data.business.notice_board || w.data.business.tasks || [];
+        mergeRemoteNoticeBoard(remoteTasks);
+      }
+      if (Array.isArray(w.data?.business?.activity_log)) {
+        mergeRemoteActivityLog(w.data.business.activity_log);
+      }
+      if (Array.isArray(w.data?.business?.deleted_rental_ids)) {
+        data.deletedRentalIds = data.deletedRentalIds || [];
+        for (const did of w.data.business.deleted_rental_ids) {
+          if (!data.deletedRentalIds.includes(did)) data.deletedRentalIds.push(did);
+        }
+        const delSet = new Set(data.deletedRentalIds);
+        data.rentals = (data.rentals || []).filter(r => !delSet.has(r.id));
+      }
+      if (Array.isArray(w.data?.business?.rentals)) {
+        data.rentals = data.rentals || [];
+        const delSet = new Set(data.deletedRentalIds || []);
+        const localMap = new Map(data.rentals.map(r => [r.id, r]));
+        for (const remoteR of w.data.business.rentals) {
+          if (delSet.has(remoteR.id)) continue;
+          const localR = localMap.get(remoteR.id);
+          if (!localR) {
+            data.rentals.push(remoteR);
+            localMap.set(remoteR.id, remoteR);
+          } else {
+            const remoteTime = new Date(remoteR.updatedAt || 0).getTime();
+            const localTime = new Date(localR.updatedAt || 0).getTime();
+            if (remoteTime > localTime) {
+              Object.assign(localR, remoteR);
+            }
           }
         }
       }
-      return remote;
-    });
-    for(const local of locals){
-      const ix=data[table].findIndex(x=>x.id===local.id);
-      if(ix<0)data[table].push(local);else data[table][ix]=local;
+      if (Array.isArray(w.data?.business?.rental_items)) {
+        data.rentalItems = data.rentalItems || [];
+        const localMap = new Map(data.rentalItems.map(i => [i.id, i]));
+        for (const remoteI of w.data.business.rental_items) {
+          const localI = localMap.get(remoteI.id);
+          if (!localI) {
+            data.rentalItems.push(remoteI);
+            localMap.set(remoteI.id, remoteI);
+          } else {
+            const remoteTime = new Date(remoteI.updatedAt || 0).getTime();
+            const localTime = new Date(localI.updatedAt || 0).getTime();
+            if (remoteTime > localTime) {
+              Object.assign(localI, remoteI);
+            }
+          }
+        }
+      }
+      ['clients','groups','projectGroups','items','invoices','receipts'].forEach((table,k)=>{
+        const pending=new Set(data.pending.filter(p=>p.table===table).map(p=>p.id));
+        const pendingDeletes=new Set((data.pendingDeletes||[]).filter(p=>p.table===table).map(p=>p.id));
+        const locals=(data[table]||[]).filter(x=>pending.has(x.id));
+        const oldLocal = new Map((data[table]||[]).map(x=>[x.id,x]));
+        data[table]=(tables[k]||[]).filter(x=>!pendingDeletes.has(x.id)).map(x=>{
+          const remote = localRow(table,x);
+          if (table === 'items') {
+            const prev = oldLocal.get(remote.id);
+            if (prev && !pending.has(remote.id)) {
+              if (!force && prev.updatedAt && remote.updatedAt && new Date(prev.updatedAt) > new Date(remote.updatedAt)) {
+                return prev;
+              }
+              if (num(prev.rate) > 0 && num(remote.rate) === 0) {
+                return { ...remote, rate: prev.rate, quotedTotal: prev.quotedTotal || (num(remote.quantity) * num(prev.rate)) };
+              }
+            }
+          }
+          return remote;
+        });
+        for(const local of locals){
+          const ix=data[table].findIndex(x=>x.id===local.id);
+          if(ix<0)data[table].push(local);else data[table][ix]=local;
+        }
+      });
+      healInvoicedItemStatuses();
+      consolidateAllReceipts();
+      if(!activeClient || !data.clients.some(c=>c.id===activeClient))activeClient=sortedClients()[0]?.id||null;
+      isDeferredRemotePull = false;
+      lastSyncTime=Date.now();
+      save();
+      shouldDeferRender = !force && isSheetCellEditing();
+    } finally {
+      pulling = false;
+      activePullPromise = null;
+      if (pullQueued) {
+        pullQueued = false;
+        setTimeout(() => { pullRemote().catch(() => {}); }, 200);
+      }
     }
-  });
-  healInvoicedItemStatuses();
-  consolidateAllReceipts();
-  if(!activeClient || !data.clients.some(c=>c.id===activeClient))activeClient=sortedClients()[0]?.id||null;
-  lastSyncTime=Date.now();
-  save();
-  const stillEditing = (typeof document !== 'undefined') && (
-    document.querySelector('input.editing, select.editing, [data-cell].editing, [data-blank-cell].editing') ||
-    (document.activeElement?.matches?.('input[data-cell], input[data-blank-cell]') ? document.activeElement : null)
-  );
+  })();
+
+  activePullPromise = run;
+  await run;
+  const stillEditing = shouldDeferRender;
   if (stillEditing && tab === 'sheet') {
     isDeferredRemotePull = true;
     updateSyncUI();
@@ -11221,6 +11380,18 @@ function subscribe(){
     handleIncomingRentalUpdate(payload);
   });
 
+  channel.on('broadcast', { event: 'workspace_sync' }, async ({ payload }) => {
+    if (!payload || payload.senderId === currentUserId()) return;
+    clearTimeout(timer);
+    timer = setTimeout(() => {
+      if (isSheetCellEditing() && tab === 'sheet') {
+        isDeferredRemotePull = true;
+        return;
+      }
+      pullRemote().catch(e => console.warn('Broadcast sync pull warning: ' + e.message));
+    }, 300);
+  });
+
   channel.on('presence', { event: 'join' }, async ({ newPresences }) => {
     if (!Array.isArray(newPresences)) return;
     lastPartnerOnlineTime = Date.now();
@@ -11241,10 +11412,14 @@ function subscribe(){
     channel.on('postgres_changes',{event:'*',schema:'public',table,filter:`workspace_id=eq.${data.settings.workspaceId}`},(payload)=>{
       const localTable = table === 'work_items' ? 'items' : table === 'deal_groups' ? 'groups' : table === 'project_groups' ? 'projectGroups' : table === 'payment_receipts' ? 'receipts' : table;
       const recId = payload?.new?.id || payload?.old?.id;
-      if (recId) {
+      if (recId && payload?.eventType !== 'DELETE') {
         const lastPushed = recentLocalPushes.get(`${localTable}:${recId}`);
-        if (lastPushed && (Date.now() - lastPushed < 10000)) {
-          // Ignore echo of local save to prevent freezing and redundant re-pulls
+        const pushedTs = typeof lastPushed === 'number' ? lastPushed : (lastPushed?.ts || 0);
+        const pushedUpdatedAt = typeof lastPushed === 'object' ? lastPushed?.updatedAt : '';
+        const remoteUpdatedAt = payload?.new?.updated_at || '';
+        const sameRevision = !pushedUpdatedAt || !remoteUpdatedAt || pushedUpdatedAt === remoteUpdatedAt;
+        if (pushedTs && (Date.now() - pushedTs < 10000) && sameRevision) {
+          // Ignore echo of our own save, while still accepting teammate edits with a newer updated_at
           return;
         }
       }
@@ -11314,7 +11489,7 @@ function updateSyncUI(){
   const btn=$('#topSyncBtn');
   const text=$('#topSyncText');
   if(!btn||!text)return;
-  if(syncing){
+  if(syncing||flushing||pulling){
     btn.classList.add('syncing');
     text.textContent='Syncing…';
     return;
@@ -11323,6 +11498,12 @@ function updateSyncUI(){
   if(!session||!clientApi||!data.settings.workspaceId){
     text.textContent='Local only';
     btn.title='Not connected to Supabase workspace. Click to open settings.';
+    return;
+  }
+  const pendingCount=(data.pending?.length||0)+(data.pendingDeletes?.length||0);
+  if(pendingCount>0){
+    btn.title=`${pendingCount} change(s) queued to sync. Click to sync now.`;
+    text.textContent=`Pending (${pendingCount})`;
     return;
   }
   btn.title='Click to refresh / sync workspace now';
@@ -11340,11 +11521,14 @@ async function syncNow(){
   await ensureActiveSession();
   if(!session){toast('Session expired. Please sign in to Supabase in Settings');return;}
   if(!data.settings.workspaceId){toast('Create or join a workspace first');return;}
+  if (typeof deactivateAllEditingFields === 'function') {
+    deactivateAllEditingFields();
+  }
   syncing=true;updateSyncUI();
   try{
     await flushPending();
-    await pullRemote();
-    subscribe();
+    await pullRemote({ force: true });
+    if(!channel||channel.state!=='joined') subscribe();
     lastSyncTime=Date.now();
     toast('Workspace synced');
   }catch(e){
@@ -11353,8 +11537,11 @@ async function syncNow(){
         const {data:refData}=await clientApi.auth.refreshSession();
         if(refData?.session){
           session=refData.session;
+          if(session.access_token&&clientApi.realtime?.setAuth){
+            try{clientApi.realtime.setAuth(session.access_token);}catch{}
+          }
           await flushPending();
-          await pullRemote();
+          await pullRemote({ force: true });
           subscribe();
           lastSyncTime=Date.now();
           toast('Workspace synced');
@@ -11370,12 +11557,50 @@ async function syncNow(){
     updateSyncUI();
   }
 }
+async function backgroundSyncTick() {
+  if (!clientApi || !session || !data.settings.workspaceId || syncing || flushing || pulling) return;
+  const hasDirty = (data.pending?.length > 0) || (data.pendingDeletes?.length > 0) ||
+    data.tasksPendingSync || data.activityLogPendingSync || data.rentalsPendingSync;
+  try {
+    if (hasDirty) {
+      await flushPending();
+    }
+    if (!isSheetCellEditing() && (isDeferredRemotePull || Date.now() - (lastSyncTime || 0) >= 18000)) {
+      await pullRemote();
+      if (!channel || channel.state !== 'joined') subscribe();
+    }
+  } catch (err) {
+    console.warn('Background sync tick warning:', err?.message || err);
+  }
+}
 $('#topSyncBtn')?.addEventListener('click',()=>{
   if(!session||!data.settings.workspaceId){tab='settings';render();toast('Connect or sign in to Supabase in Settings');return;}
   syncNow();
 });
+if (typeof window !== 'undefined' && typeof window.addEventListener === 'function' && !window._syncRecoveryListenersAdded) {
+  window._syncRecoveryListenersAdded = true;
+  let resumeSyncTimer = null;
+  const triggerResumeSync = () => {
+    clearTimeout(resumeSyncTimer);
+    resumeSyncTimer = setTimeout(() => {
+      if (!clientApi || !session || !data.settings.workspaceId) return;
+      if (Date.now() - (lastSyncTime || 0) >= 4000 || data.pending?.length || data.pendingDeletes?.length || isDeferredRemotePull) {
+        flushPending().then(() => !isSheetCellEditing() ? pullRemote() : null).catch(() => {});
+        if (!channel || channel.state !== 'joined') subscribe();
+      }
+    }, 500);
+  };
+  window.addEventListener('focus', triggerResumeSync);
+  window.addEventListener('online', triggerResumeSync);
+  if (typeof document !== 'undefined' && typeof document.addEventListener === 'function') {
+    document.addEventListener('visibilitychange', () => {
+      if (!document.hidden) triggerResumeSync();
+    });
+  }
+}
 if(typeof setInterval!=='undefined'){
   setInterval(updateSyncUI,15000);
+  setInterval(backgroundSyncTick,20000);
   setInterval(checkTaskReminders,5000);
   setInterval(updateLiveTaskCountdowns,1000);
 }
@@ -11400,7 +11625,13 @@ async function updateApp(){
     else await window.desk.updates.check();
   } catch(error){toast('Update failed: '+error.message);}
 }
-$$('#tabs button').forEach(b=>b.onclick=()=>{tab=b.dataset.tab;selected.clear();render();});
+$$('#tabs button').forEach(b=>b.onclick=()=>{
+  if (typeof deactivateAllEditingFields === 'function') deactivateAllEditingFields();
+  tab=b.dataset.tab;selected.clear();render();
+  if (clientApi && session && data.settings?.workspaceId && (isDeferredRemotePull || (['revenue','tracker','groups','rentals','tasks'].includes(tab) && Date.now() - (lastSyncTime || 0) >= 3000))) {
+    flushPending().then(() => !isSheetCellEditing() ? pullRemote() : null).catch(() => {});
+  }
+});
 document.addEventListener('keydown',e=>{
   if(e.ctrlKey&&(e.key==='+'||e.key==='='||e.key==='-')){
     e.preventDefault();
