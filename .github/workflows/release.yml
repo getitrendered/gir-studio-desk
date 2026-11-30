@@ -27,6 +27,9 @@ jobs:
           if ('${{ github.ref_name }}' -ne $expected) { throw "Release tag must be $expected" }
       - run: npm ci
       - run: node --check app.js
+      - run: node --check main.cjs
+      - run: node --check export-xlsx.cjs
+      - run: node tests/test_excel_export.cjs
       - run: node tests/test_import_stage.cjs
       - run: node tests/test_financials.cjs
       - run: node tests/test_receipts.cjs
@@ -57,4 +60,4 @@ jobs:
           $base = "release/MeowSheet-$version-Setup.exe"
           $assets = @($base, "$base.blockmap", 'release/latest.yml')
           foreach ($asset in $assets) { if (!(Test-Path -LiteralPath $asset)) { throw "Missing release asset: $asset" } }
-          gh release create '${{ github.ref_name }}' @assets --verify-tag --title 'MeowSheet ${{ github.ref_name }}' --notes 'MeowSheet ${{ github.ref_name }}: Fix bindMain query selector collection error during render and remote sync.'
+          gh release create '${{ github.ref_name }}' @assets --verify-tag --title 'MeowSheet ${{ github.ref_name }}' --notes 'MeowSheet ${{ github.ref_name }}: Add Excel (.xlsx) multi-client worksheet export with Summary sheet and round-trip deal formatting.'

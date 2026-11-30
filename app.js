@@ -1024,7 +1024,7 @@ function renderSheet() {
       ${value('remarks',i.remarks||'')}</tr>`;
   }
   if(filter==='all')rows+=Array.from({length:blankRows},(_,n)=>blankRowHtml(all.length+n)).join('');
-  return `<div class="sheet-shell"><div class="sheet-toolbar"><div class="actions"><button type="button" class="small-btn icon-btn" data-action="undo" title="Undo (Ctrl+Z)" ${undoStack.length?'':'disabled'} aria-label="Undo"><svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.3" stroke-linecap="round" stroke-linejoin="round"><path d="M3 7v6h6"/><path d="M21 17a9 9 0 0 0-9-9 9 9 0 0 0-6 2.3L3 13"/></svg></button><button type="button" class="small-btn icon-btn" data-action="redo" title="Redo (Ctrl+Y)" ${redoStack.length?'':'disabled'} aria-label="Redo"><svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.3" stroke-linecap="round" stroke-linejoin="round"><path d="M21 7v6h-6"/><path d="M3 17a9 9 0 0 1 9-9 9 9 0 0 1 6 2.3L21 13"/></svg></button><button class="small-btn green" data-action="add-multiples" title="Add multiple rows from formatted WhatsApp/text">➕ Add Multiples</button><button class="small-btn purple" data-action="smart-update" title="Find words and bulk update rate or status across rows">⚡ Smart Update</button><button class="small-btn blue" data-action="assign" ${selected.size?'':'disabled'}>● Start work</button><button class="small-btn" data-action="complete" ${selected.size?'':'disabled'}>✓ Mark sent</button><button class="small-btn" data-action="invoice" ${selected.size?'':'disabled'}>▣ Create invoice</button><button class="small-btn" data-action="share-chat" ${selected.size?'':'disabled'} title="Share selected row(s) in Team Chat">💬 Share in chat</button><button class="small-btn danger" data-action="delete" title="Delete selected row(s) (Del)" ${selected.size?'':'disabled'}>🗑 Delete row</button><button type="button" class="small-btn" data-action="insert-above" title="Insert row above selected (Ctrl+Shift+Enter)" ${selected.size===1?'':'disabled'}>⬆ Row Above</button><button type="button" class="small-btn" data-action="insert-below" title="Insert row below selected (Ctrl+Alt+Enter)" ${selected.size===1?'':'disabled'}>⬇ Row Below</button><button class="small-btn" data-action="group" ${selected.size>1?'':'disabled'}>Group deal</button><button class="small-btn" data-action="project-group" ${selected.size?'':'disabled'}>Group project</button><button class="small-btn" data-action="add-to-group" ${selected.size?'':'disabled'} title="Add selected row(s) to an existing project or deal group">Add to group</button><select id="bulkStatus" aria-label="Set selected rows status" ${selected.size?'':'disabled'}><option value="">Set status…</option>${['pending','working','changes','sent','paid','discarded'].map(s=>`<option value="${s}">${s[0].toUpperCase()+s.slice(1)}</option>`).join('')}<option value="paid-date">Paid on date…</option></select><select id="workFilter" aria-label="Filter work">${['all','pending','working','changes','sent','paid','discarded'].map(s=>`<option value="${s}" ${filter===s?'selected':''}>${s==='all'?'All work':s[0].toUpperCase()+s.slice(1)}</option>`).join('')}</select><span class="hint" id="selectedCount">${selectionLabelHtml()}</span></div></div>
+  return `<div class="sheet-shell"><div class="sheet-toolbar"><div class="actions"><button type="button" class="small-btn icon-btn" data-action="undo" title="Undo (Ctrl+Z)" ${undoStack.length?'':'disabled'} aria-label="Undo"><svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.3" stroke-linecap="round" stroke-linejoin="round"><path d="M3 7v6h6"/><path d="M21 17a9 9 0 0 0-9-9 9 9 0 0 0-6 2.3L3 13"/></svg></button><button type="button" class="small-btn icon-btn" data-action="redo" title="Redo (Ctrl+Y)" ${redoStack.length?'':'disabled'} aria-label="Redo"><svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.3" stroke-linecap="round" stroke-linejoin="round"><path d="M21 7v6h-6"/><path d="M3 17a9 9 0 0 1 9-9 9 9 0 0 1 6 2.3L21 13"/></svg></button><button class="small-btn green" data-action="add-multiples" title="Add multiple rows from formatted WhatsApp/text">➕ Add Multiples</button><button class="small-btn purple" data-action="smart-update" title="Find words and bulk update rate or status across rows">⚡ Smart Update</button><button class="small-btn blue" data-action="assign" ${selected.size?'':'disabled'}>● Start work</button><button class="small-btn" data-action="complete" ${selected.size?'':'disabled'}>✓ Mark sent</button><button class="small-btn" data-action="invoice" ${selected.size?'':'disabled'}>▣ Create invoice</button><button class="small-btn" data-action="share-chat" ${selected.size?'':'disabled'} title="Share selected row(s) in Team Chat">💬 Share in chat</button><button class="small-btn danger" data-action="delete" title="Delete selected row(s) (Del)" ${selected.size?'':'disabled'}>🗑 Delete row</button><button type="button" class="small-btn" data-action="insert-above" title="Insert row above selected (Ctrl+Shift+Enter)" ${selected.size===1?'':'disabled'}>⬆ Row Above</button><button type="button" class="small-btn" data-action="insert-below" title="Insert row below selected (Ctrl+Alt+Enter)" ${selected.size===1?'':'disabled'}>⬇ Row Below</button><button class="small-btn" data-action="group" ${selected.size>1?'':'disabled'}>Group deal</button><button class="small-btn" data-action="project-group" ${selected.size?'':'disabled'}>Group project</button><button class="small-btn" data-action="add-to-group" ${selected.size?'':'disabled'} title="Add selected row(s) to an existing project or deal group">Add to group</button><select id="bulkStatus" aria-label="Set selected rows status" ${selected.size?'':'disabled'}><option value="">Set status…</option>${['pending','working','changes','sent','paid','discarded'].map(s=>`<option value="${s}">${s[0].toUpperCase()+s.slice(1)}</option>`).join('')}<option value="paid-date">Paid on date…</option></select><select id="workFilter" aria-label="Filter work">${['all','pending','working','changes','sent','paid','discarded'].map(s=>`<option value="${s}" ${filter===s?'selected':''}>${s==='all'?'All work':s[0].toUpperCase()+s.slice(1)}</option>`).join('')}</select><button type="button" class="small-btn green" data-action="export-excel" title="Export all clients' current worksheet data as an Excel (.xlsx) workbook" ${data.clients.length?'':'disabled'}>📥 Export Excel</button><span class="hint" id="selectedCount">${selectionLabelHtml()}</span></div></div>
     <div class="sheet-viewport"><table class="sheet"><thead><tr><th class="row-selector"><input type="checkbox" id="selectAll" aria-label="Select visible rows"></th><th>SR</th><th>DATE</th><th>SERVICE PROVIDED</th><th>QTY</th><th>RATE</th><th>TOTAL</th><th>STATUS</th><th>ADVANCE</th><th>ASSIGNED</th><th>REMARKS</th></tr></thead><tbody>${rows}</tbody></table></div></div>`;
 }
 
@@ -2523,7 +2523,7 @@ function renderGoals() {
     </div>
   `;
 }function renderClientDetails() {
-  return `<div class="section-top"><div><h2>Client Details</h2><p>Client names and billing information used on worksheets and invoices.</p></div></div><div class="panel">${data.clients.length?data.clients.map(c=>`<div class="list-row"><div><strong>${esc(c.name)}</strong><small>${c.billing?.name && c.billing.name !== c.name ? `Billing: ${esc(c.billing.name)} · ` : ''}${esc(c.billing?.email||'No email')}${c.billing?.phone ? ` · ${esc(c.billing.phone)}` : ''}</small></div><button class="small-btn" data-billing-edit="${c.id}">Edit details</button></div>`).join(''):'<p class="muted">Add a client using the + button in the bottom tab bar.</p>'}</div>`;
+  return `<div class="section-top"><div><h2>Client Details</h2><p>Client names and billing information used on worksheets and invoices.</p></div><div class="actions"><button type="button" class="small-btn green" data-action="export-excel" ${data.clients.length?'':'disabled'}>📥 Export All to Excel (.xlsx)</button></div></div><div class="panel">${data.clients.length?data.clients.map(c=>`<div class="list-row"><div><strong>${esc(c.name)}</strong><small>${c.billing?.name && c.billing.name !== c.name ? `Billing: ${esc(c.billing.name)} · ` : ''}${esc(c.billing?.email||'No email')}${c.billing?.phone ? ` · ${esc(c.billing.phone)}` : ''}</small></div><button class="small-btn" data-billing-edit="${c.id}">Edit details</button></div>`).join(''):'<p class="muted">Add a client using the + button in the bottom tab bar.</p>'}</div>`;
 }
 function renderRevenue() {
   const f=financials(), receipts=[...(data.receipts||[])].sort((a,b)=>(b.receivedMonth||'').localeCompare(a.receivedMonth||'')||(b.receivedOn||'').localeCompare(a.receivedOn||''));
@@ -4739,7 +4739,7 @@ function renderActivityHistoryPanel() {
 }
 
 function renderSettings() { const s=data.settings; return `<div class="section-top"><div><h2>Workspace settings</h2><p>Business details, team members, activity history and Supabase connection.</p></div></div><div class="grid-2"><div class="panel"><h3>Business on invoices</h3><div class="field"><label>Business name</label><input data-setting="seller.name" value="${esc(s.seller.name)}"></div><div class="field"><label>Address</label><textarea data-setting="seller.address" rows="3">${esc(s.seller.address)}</textarea></div><div class="field-grid"><div class="field"><label>Email</label><input data-setting="seller.email" value="${esc(s.seller.email)}"></div><div class="field"><label>Phone</label><input data-setting="seller.phone" value="${esc(s.seller.phone)}"></div></div><div class="field"><label>Tax / GST ID (optional)</label><input data-setting="seller.taxId" value="${esc(s.seller.taxId)}"></div><label class="invoice-logo-upload"><span class="invoice-logo-preview">${s.seller.logoData?`<img src="${esc(s.seller.logoData)}" alt="Company logo">`:`<img src="assets/gir-icon.png" alt="Default MeowSheet logo">`}</span><span>Choose company logo</span><input id="companyLogoUpload" type="file" accept="image/png,image/jpeg,image/webp" hidden></label>${renderBankAccountsList()}<button class="small-btn blue" data-action="save-settings" style="margin-top:6px;">Save business details</button></div><div class="panel"><h3>Your team</h3><div style="display:flex;align-items:center;gap:12px;margin-bottom:14px"><label class="avatar-upload" style="margin:0;flex:1"><span class="avatar">${avatar(currentUserId(),s.displayName,'',s.avatarData)}</span><span>${s.avatarData?'Change your avatar image':'Choose your avatar image'}</span><input id="avatarUpload" type="file" accept="image/png,image/jpeg,image/webp" hidden></label>${s.avatarData?`<button type="button" class="small-btn quiet" id="removeAvatarBtn" title="Remove custom avatar">Remove</button>`:''}</div><div class="field"><label>Your display name</label><input data-setting="displayName" value="${esc(s.displayName)}"></div><div class="field"><label>Your Cat Spirit (for animated reactions & pings)</label><select data-setting="catType"><option value="orange" ${s.catType!=='black'?'selected':''}>🐱 Orange Cat (Playful & Energetic)</option><option value="black" ${s.catType==='black'?'selected':''}>🐈‍⬛ Midnight Black Cat (Cool & Mysterious)</option></select></div>${!session?`<div class="field" style="margin-top:14px;border-top:1px dashed #e2e8f0;padding-top:12px"><label>Second person (local view)</label><div style="display:flex;align-items:center;gap:12px;margin-bottom:8px"><label class="avatar-upload" style="margin:0;flex:1"><span class="avatar">${avatar('local-partner',s.localPartner,'',s.partnerAvatarData)}</span><span>${s.partnerAvatarData?'Change partner avatar':'Choose partner avatar image'}</span><input id="partnerAvatarUpload" type="file" accept="image/png,image/jpeg,image/webp" hidden></label>${s.partnerAvatarData?`<button type="button" class="small-btn quiet" id="removePartnerAvatarBtn" title="Remove partner avatar">Remove</button>`:''}</div><input data-setting="localPartner" value="${esc(s.localPartner)}" placeholder="Second person name"></div>`:''}<button class="small-btn blue" data-action="save-settings" style="margin-top:8px">Save names</button><div class="notice">When connected, both people sign in with their own Supabase accounts. Assignments, names, and avatar images update automatically on both PCs.</div></div></div>${renderActivityHistoryPanel()}
-    <div class="panel"><h3>Supabase connection</h3><div class="field-grid"><div class="field"><label>Project URL</label><input id="supaUrl" placeholder="https://project.supabase.co" value="${esc(s.url)}"></div><div class="field"><label>Publishable / anon key</label><input id="supaKey" type="password" placeholder="Never enter a service-role key" value="${esc(s.key)}"></div></div><div class="actions"><button class="small-btn" data-action="save-connection">Save connection</button>${session?`<span class="pill paid">Signed in as ${esc(session.user.email)}</span><button class="small-btn" data-action="sign-out">Sign out</button>`:`<button class="small-btn blue" data-action="sign-in">Sign in</button><button class="small-btn" data-action="sign-up">Create account</button>`}</div>${session?`<div class="notice">Workspace code: <strong>${esc(s.joinCode||'Create or join a workspace')}</strong> · Share this code with your second team member. Workspace ID: ${esc(s.workspaceId||'none')}</div><div class="actions"><button class="small-btn blue" data-action="sync">Sync now</button></div>`:''}</div><div class="panel"><h3>Desktop app</h3><div class="field" style="margin-bottom:12px"><label>Appearance / Theme</label><select data-setting="theme" id="settingsThemeSelect"><option value="light" ${(s.theme||'light')==='light'?'selected':''}>☀️ Light Mode</option><option value="dark" ${(s.theme||'light')==='dark'?'selected':''}>🌙 Dark Mode</option><option value="system" ${(s.theme||'light')==='system'?'selected':''}>💻 System Default (Match OS)</option></select></div><p class="muted">Changes sync automatically while connected.</p><div class="actions"><button class="small-btn" data-action="sync">Sync now</button><button class="small-btn blue" id="updateBtn">Check for updates</button><span id="appVersion"></span></div><p class="muted" id="updateStatus"></p></div>`; }
+    <div class="panel"><h3>Supabase connection</h3><div class="field-grid"><div class="field"><label>Project URL</label><input id="supaUrl" placeholder="https://project.supabase.co" value="${esc(s.url)}"></div><div class="field"><label>Publishable / anon key</label><input id="supaKey" type="password" placeholder="Never enter a service-role key" value="${esc(s.key)}"></div></div><div class="actions"><button class="small-btn" data-action="save-connection">Save connection</button>${session?`<span class="pill paid">Signed in as ${esc(session.user.email)}</span><button class="small-btn" data-action="sign-out">Sign out</button>`:`<button class="small-btn blue" data-action="sign-in">Sign in</button><button class="small-btn" data-action="sign-up">Create account</button>`}</div>${session?`<div class="notice">Workspace code: <strong>${esc(s.joinCode||'Create or join a workspace')}</strong> · Share this code with your second team member. Workspace ID: ${esc(s.workspaceId||'none')}</div><div class="actions"><button class="small-btn blue" data-action="sync">Sync now</button></div>`:''}</div><div class="panel"><h3>Desktop app</h3><div class="field" style="margin-bottom:12px"><label>Appearance / Theme</label><select data-setting="theme" id="settingsThemeSelect"><option value="light" ${(s.theme||'light')==='light'?'selected':''}>☀️ Light Mode</option><option value="dark" ${(s.theme||'light')==='dark'?'selected':''}>🌙 Dark Mode</option><option value="system" ${(s.theme||'light')==='system'?'selected':''}>💻 System Default (Match OS)</option></select></div><p class="muted">Changes sync automatically while connected.</p><div class="actions"><button class="small-btn" data-action="sync">Sync now</button><button type="button" class="small-btn green" data-action="export-excel" ${data.clients.length?'':'disabled'}>📥 Export Worksheets (.xlsx)</button><button class="small-btn blue" id="updateBtn">Check for updates</button><span id="appVersion"></span></div><p class="muted" id="updateStatus"></p></div>`; }
 
 function positionContextMenu(menu, clientX, clientY) {
   $('#contextMenu')?.remove();
@@ -9021,6 +9021,7 @@ async function saveSettings(){
 }
 function actions(action) {
   if(action==='import')return importWorkbook();
+  if(action==='export-excel')return openExportExcelModal();
   if(action==='migrate')return migrateImport();
   if(action==='undo')return undo();
   if(action==='redo')return redo();
@@ -9045,6 +9046,249 @@ function actions(action) {
 async function importWorkbook() {
   try { const result=await window.desk.chooseWorkbook();if(!result)return;importPreview=prepareImportPreview(result);previewClientIndex=0;tab='import-preview';render();toast('Workbook staged for review. Nothing has been inserted.'); }
   catch(e){toast('Import failed: '+e.message);}
+}
+function buildWorksheetExportPayload(options = {}) {
+  const scope = options.scope === 'current' ? 'current' : 'all';
+  const includeSummary = options.includeSummary !== false;
+  const includeDiscarded = options.includeDiscarded !== false;
+  const includeGroupColumns = options.includeGroupColumns !== false;
+
+  const allClientsList = typeof sortedClients === 'function' ? sortedClients() : [...(data.clients || [])];
+  const targetClients = (scope === 'current' && activeClient)
+    ? allClientsList.filter(c => c.id === activeClient)
+    : allClientsList;
+
+  const projectGroupMap = new Map((data.projectGroups || []).map(g => [g.id, g]));
+  const dealGroupMap = new Map((data.groups || []).map(g => [g.id, g]));
+
+  const dealQuotedSums = new Map();
+  for (const item of (data.items || [])) {
+    if (item.groupId && item.status !== 'discarded') {
+      dealQuotedSums.set(item.groupId, (dealQuotedSums.get(item.groupId) || 0) + num(item.quotedTotal));
+    }
+  }
+
+  let totalRowsExported = 0;
+  const round2 = v => Math.round((num(v)) * 100) / 100;
+
+  const clientsPayload = targetClients.map(cl => {
+    const rawItems = clientItems(cl.id);
+    const orderedItems = groupedSheetItems(rawItems);
+    const exportItems = includeDiscarded ? orderedItems : orderedItems.filter(i => i.status !== 'discarded');
+
+    let activeCount = 0;
+    let discardedCount = 0;
+    let paidCount = 0;
+    let pendingCount = 0;
+    let sentCount = 0;
+    let quotedTotal = 0;
+    let effectiveTotal = 0;
+    let advanceTotal = 0;
+    let paidTotal = 0;
+    let balanceDue = 0;
+
+    for (const item of rawItems) {
+      if (item.status === 'discarded') {
+        discardedCount++;
+        continue;
+      }
+      activeCount++;
+      if (item.status === 'paid') paidCount++;
+      else if (item.status === 'sent') sentCount++;
+      else pendingCount++;
+
+      const q = Math.max(0, num(item.quotedTotal));
+      const dg = item.groupId ? dealGroupMap.get(item.groupId) : null;
+      const dSum = dg ? (dealQuotedSums.get(dg.id) || 0) : 0;
+      const eff = (dg && dg.agreedAmount != null && dg.agreedAmount !== '' && dSum > 0)
+        ? Math.max(0, num(dg.agreedAmount) * q / dSum)
+        : q;
+      const adv = Math.min(Math.max(0, num(item.advanceAmount)), Math.max(0, eff));
+
+      quotedTotal += q;
+      effectiveTotal += eff;
+      advanceTotal += Math.max(0, num(item.advanceAmount));
+
+      if (item.status === 'paid') {
+        paidTotal += eff;
+      } else {
+        balanceDue += Math.max(0, eff - adv);
+      }
+    }
+
+    const formattedItems = exportItems.map((item, idx) => {
+      const pg = item.projectGroupId ? projectGroupMap.get(item.projectGroupId) : null;
+      const dg = item.groupId ? dealGroupMap.get(item.groupId) : null;
+      return {
+        id: item.id,
+        serial: cleanSerial(item.serial ?? (idx + 1)),
+        workDate: item.workDate || '',
+        service: item.service || '',
+        quantity: num(item.quantity),
+        rate: num(item.rate),
+        quotedTotal: num(item.quotedTotal),
+        status: item.status || 'pending',
+        statusLabel: typeof displayStatus === 'function' ? displayStatus(item) : (item.status || 'Pending'),
+        advanceAmount: num(item.advanceAmount),
+        assigned: item.assigneeId ? person(item.assigneeId) : '',
+        remarks: item.remarks || '',
+        projectGroupId: pg?.id || '',
+        projectGroupLabel: pg?.label || '',
+        dealGroupId: dg?.id || '',
+        dealGroupLabel: dg?.label || '',
+        dealAgreedAmount: (dg && dg.agreedAmount != null && dg.agreedAmount !== '') ? num(dg.agreedAmount) : null,
+        paidDate: item.paidAt ? String(item.paidAt).slice(0, 10) : ''
+      };
+    });
+
+    totalRowsExported += formattedItems.length;
+
+    return {
+      id: cl.id,
+      name: cl.name || 'Client',
+      email: cl.billing?.email || '',
+      phone: cl.billing?.phone || '',
+      taxId: cl.billing?.taxId || '',
+      summary: {
+        activeCount,
+        discardedCount,
+        paidCount,
+        pendingCount,
+        sentCount,
+        quotedTotal: round2(quotedTotal),
+        effectiveTotal: round2(effectiveTotal),
+        advanceTotal: round2(advanceTotal),
+        paidTotal: round2(paidTotal),
+        balanceDue: round2(balanceDue)
+      },
+      items: formattedItems
+    };
+  });
+
+  return {
+    businessName: data.settings?.seller?.name || 'MeowSheet',
+    exportedAt: new Date().toISOString(),
+    exportedAtLabel: new Date().toLocaleString('en-IN'),
+    totalRowsExported,
+    options: { scope, includeSummary, includeDiscarded, includeGroupColumns },
+    clients: clientsPayload
+  };
+}
+async function exportWorksheetsToExcel(options = {}) {
+  const payload = buildWorksheetExportPayload(options);
+  if (!payload.clients.length) {
+    toast('No client worksheets available to export');
+    return { success: false, error: 'No clients' };
+  }
+  const dateStamp = today();
+  const scopeLabel = options.scope === 'current' && payload.clients[0]
+    ? payload.clients[0].name.replace(/[/\\?%*:|"<>]/g, '_')
+    : 'All-Clients';
+  const defaultFileName = `MeowSheet-Worksheets-${scopeLabel}-${dateStamp}`;
+
+  if (typeof window !== 'undefined' && window.desk?.exportExcel) {
+    const res = await window.desk.exportExcel({ defaultFileName, workbookData: payload });
+    if (res?.canceled) return res;
+    if (!res?.success) {
+      toast('Excel export failed: ' + (res?.error || 'Unknown error'));
+      return res;
+    }
+    toast(`✅ Exported ${res.clientCount} client${res.clientCount === 1 ? '' : 's'} (${res.rowCount} rows) to Excel!`);
+    return res;
+  }
+  toast('Excel export is available in the MeowSheet desktop app');
+  return { success: false, error: 'Desktop IPC unavailable' };
+}
+function openExportExcelModal() {
+  const allClients = data.clients || [];
+  if (!allClients.length) {
+    toast('No clients to export yet');
+    return;
+  }
+  const curClient = typeof currentClient === 'function' ? currentClient() : null;
+  const allRowsCount = (data.items || []).length;
+  const curRowsCount = curClient ? clientItems(curClient.id).length : 0;
+
+  modal('Export Worksheets to Excel (.xlsx)', `
+    <p>Export current worksheet rows, statuses, advances, and group deals into a formatted multi-sheet Excel workbook.</p>
+    <div class="export-scope-list">
+      <label class="export-scope-option">
+        <input type="radio" name="exportExcelScope" value="all" checked>
+        <div>
+          <strong>All Clients (Full Workbook)</strong>
+          <small>${allClients.length} client${allClients.length === 1 ? '' : 's'} · ${allRowsCount} total rows · One tab per client + Overview Summary</small>
+        </div>
+      </label>
+      ${curClient ? `
+        <label class="export-scope-option">
+          <input type="radio" name="exportExcelScope" value="current">
+          <div>
+            <strong>Current Client Only (${esc(curClient.name)})</strong>
+            <small>1 client · ${curRowsCount} rows</small>
+          </div>
+        </label>
+      ` : ''}
+    </div>
+    <div class="export-options-box">
+      <label class="export-check-row">
+        <input type="checkbox" id="exportIncludeSummary" checked>
+        <span>Include Overview <strong>Summary</strong> sheet (totals &amp; balances across clients)</span>
+      </label>
+      <label class="export-check-row">
+        <input type="checkbox" id="exportIncludeDiscarded" checked>
+        <span>Include <strong>Discarded</strong> rows</span>
+      </label>
+      <label class="export-check-row">
+        <input type="checkbox" id="exportIncludeGroups" checked>
+        <span>Include <strong>Project Group, Deal Group, Closed At &amp; Paid Date</strong> columns</span>
+      </label>
+      <label class="export-check-row">
+        <input type="checkbox" id="exportOpenFolder">
+        <span>Show exported file in Windows Explorer after saving</span>
+      </label>
+    </div>
+  `, `<div class="modal-actions">
+    <button type="button" class="small-btn" id="cancelExportExcel">Cancel</button>
+    <button type="button" class="small-btn blue" id="confirmExportExcel">📥 Export Excel (.xlsx)</button>
+  </div>`);
+
+  $('#cancelExportExcel').onclick = closeModal;
+  $('#confirmExportExcel').onclick = async () => {
+    const scope = document.querySelector('input[name="exportExcelScope"]:checked')?.value || 'all';
+    const includeSummary = $('#exportIncludeSummary')?.checked !== false;
+    const includeDiscarded = $('#exportIncludeDiscarded')?.checked !== false;
+    const includeGroupColumns = $('#exportIncludeGroups')?.checked !== false;
+    const openFolder = $('#exportOpenFolder')?.checked === true;
+
+    const btn = $('#confirmExportExcel');
+    if (btn) {
+      btn.disabled = true;
+      btn.textContent = 'Exporting…';
+    }
+    try {
+      const res = await exportWorksheetsToExcel({
+        scope,
+        includeSummary,
+        includeDiscarded,
+        includeGroupColumns
+      });
+      if (res?.success) {
+        closeModal();
+        if (openFolder && res.filePath && window.desk?.openPath) {
+          window.desk.openPath(res.filePath).catch(() => {});
+        }
+      } else if (btn) {
+        btn.disabled = false;
+        btn.textContent = '📥 Export Excel (.xlsx)';
+      }
+    } catch (err) {
+      toast('Export failed: ' + err.message);
+      if (btn) {
+        btn.disabled = false;
+        btn.textContent = '📥 Export Excel (.xlsx)';
+      }
+    }
+  };
 }
 function prepareImportPreview(result) {
   if(!/^[a-f0-9]{64}$/i.test(result.fileHash||''))throw new Error('Workbook hash is missing');

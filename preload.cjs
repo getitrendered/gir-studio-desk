@@ -5,6 +5,7 @@ contextBridge.exposeInMainWorld('desk', {
   chooseWorkbook: () => ipcRenderer.invoke('choose-workbook'),
   print: () => ipcRenderer.invoke('print-invoice'),
   savePdf: options => ipcRenderer.invoke('save-invoice-pdf', options || {}),
+  exportExcel: payload => ipcRenderer.invoke('export-excel-workbook', payload || {}),
   openPath: p => ipcRenderer.invoke('open-path', p),
   notify: (title, body, catPayload) => ipcRenderer.invoke('show-notification', { title, body, catPayload }),
   focusApp: () => ipcRenderer.invoke('focus-app'),

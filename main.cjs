@@ -3,6 +3,7 @@ const fs = require('node:fs');
 const path = require('node:path');
 const { spawn } = require('node:child_process');
 const crypto = require('node:crypto');
+const { buildExcelWorkbook } = require('./export-xlsx.cjs');
 
 app.setAppUserModelId('com.meowsheet.app');
 const legacyUserData = path.join(app.getPath('appData'), 'gir-studio-desk');
@@ -385,6 +386,41 @@ ipcMain.handle('save-invoice-pdf', async (_e, { defaultFileName }) => {
     return { success: true, filePath, canceled: false };
   } catch (err) {
     console.error('Error saving invoice PDF:', err);
+    return { success: false, error: err.message };
+  }
+});
+ipcMain.handle('export-excel-workbook', async (_e, { defaultFileName, workbookData } = {}) => {
+  if (!win || win.isDestroyed()) return { success: false, error: 'No active window' };
+  try {
+    const downloadsFolder = app.getPath('downloads');
+    const safeName = (defaultFileName || 'MeowSheet-Worksheets').replace(/[/\\?%*:|"<>]/g, '_');
+    const defaultPath = path.join(downloadsFolder, `${safeName}.xlsx`);
+
+    const { canceled, filePath } = await dialog.showSaveDialog(win, {
+      title: 'Export Worksheets to Excel',
+      defaultPath,
+      filters: [
+        { name: 'Excel Workbook (*.xlsx)', extensions: ['xlsx'] },
+        { name: 'All Files (*.*)', extensions: ['*'] }
+      ]
+    });
+
+    if (canceled || !filePath) {
+      return { success: false, canceled: true };
+    }
+
+    const built = buildExcelWorkbook(workbookData || {});
+    await fs.promises.writeFile(filePath, built.buffer);
+    return {
+      success: true,
+      filePath,
+      canceled: false,
+      sheetCount: built.sheetCount,
+      clientCount: built.clientCount,
+      rowCount: built.rowCount
+    };
+  } catch (err) {
+    console.error('Error exporting Excel workbook:', err);
     return { success: false, error: err.message };
   }
 });
