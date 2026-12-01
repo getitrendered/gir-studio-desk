@@ -81,7 +81,8 @@ let isRowDragSelecting = false, hasRowDragged = false, justDraggedSelection = fa
 let pendingChatAttachment = null, chatDraftText = '', activeStickerTab = 'stickers', stickerSearchQuery = '', lastPartnerOnlineTime = 0, unreadChatCount = 0, chatSyncTimer = null, noticeBoardSyncTimer = null;
 let rentalViewMode = 'calendar', rentalFilter = 'all', rentalCalendarMonth = '', rentalSearchDate = '', rentalSearchQuery = '', rentalDraggedId = null;
 let lastCellClick = { rowId: null, cellKey: null, blankOrder: null, time: 0 };
-let authLoading=true,workspaceReady=false,workspaceResolving=false,accessMode='signin',accessError='',activeStatusMenu=null;
+let authLoading=true,workspaceReady=false,workspaceResolving=false,accessMode='otp',accessError='',activeStatusMenu=null;
+let otpPendingEmail='',otpEmailSent=false,otpSending=false,otpVerifying=false,otpPendingJoinPrompt=false;
 let desktopUpdate = { status: 'unavailable', message: 'Checking update support…' };
 const navHistory = [];
 let isNavigatingBack = false;
@@ -472,7 +473,7 @@ function render() {
   } : null;
   document.documentElement.style.setProperty('--grid-size', Math.round(12 * data.settings.zoom / 100) + 'px');
   document.documentElement.style.setProperty('--grid-height', Math.round(29 * data.settings.zoom / 100) + 'px');
-  if(authLoading||!session||!workspaceReady||data.settings.workspaceId!==GIR_WORKSPACE_ID){
+  if(authLoading||!session||!workspaceReady||otpPendingJoinPrompt||data.settings.workspaceId!==GIR_WORKSPACE_ID){
     $('#app').classList.remove('sheet-mode');$('#app').classList.add('access-mode');
     const tabsH=$('#tabsHeader')||$('#tabs');if(tabsH)tabsH.hidden=true;$('.client-tabs').hidden=true;main.innerHTML=renderAccess();bindAccess();return;
   }
@@ -503,17 +504,179 @@ function render() {
 function $$(s) { return [...document.querySelectorAll(s)]; }
 function renderAccess(){
   const busy=authLoading||(!workspaceReady&&!!session);
-  const joining=!!session&&workspaceReady&&data.settings.workspaceId!==GIR_WORKSPACE_ID;
-  const heading=busy?'Connecting to MeowSheet':joining?'Join MeowSheet workspace':accessMode==='signup'?'Create your account':'Welcome to MeowSheet';
-  const body=busy?'<p>Checking your account and workspace…</p>':joining?`<p>Enter the MeowSheet workspace code to access the existing clients and work.</p><form id="joinForm"><label>Workspace code<input id="accessCode" autocomplete="off" spellcheck="false" required placeholder="12-character code"></label><button type="submit" class="access-primary">Join workspace</button></form><p class="access-note">Signed in as ${esc(session.user.email)}</p><button class="access-link" id="accessSignOut">Use another account</button>`:accessMode==='signup'?`<p>Create your personal account. After email confirmation, sign in and enter the MeowSheet workspace code.</p><form id="signupForm"><label>Your name<input id="accessName" autocomplete="name" required placeholder="Your name"></label><label>Email<input id="accessEmail" type="email" autocomplete="email" required></label><label>Password<input id="accessPassword" type="password" autocomplete="new-password" minlength="6" required></label><label>Confirm password<input id="accessConfirm" type="password" autocomplete="new-password" minlength="6" required></label><button type="submit" class="access-primary">Create account</button></form><button class="access-link" id="accessSwitch">Already have an account? Sign in</button>`:`<p>Sign in to continue to your shared worksheet.</p><form id="signinForm"><label>Email<input id="accessEmail" type="email" autocomplete="email" required></label><label>Password<input id="accessPassword" type="password" autocomplete="current-password" required></label><button type="submit" class="access-primary">Sign in</button></form><button class="access-link" id="accessSwitch">New teammate? Create account</button>`;
+  const joining=!!session&&workspaceReady&&(otpPendingJoinPrompt||data.settings.workspaceId!==GIR_WORKSPACE_ID);
+  const heading=busy
+    ?'Connecting to MeowSheet'
+    :joining
+      ?'Join MeowSheet workspace'
+      :accessMode==='signup'
+        ?'Create your account'
+        :accessMode==='signin'
+          ?'Sign in with password'
+          :otpEmailSent
+            ?'Enter 8-digit OTP'
+            :'Welcome to MeowSheet';
+
+  let body='';
+  if(busy){
+    body='<p>Checking your account and workspace…</p>';
+  }else if(joining){
+    const suggestedName=data.settings.displayName||session.user.user_metadata?.display_name||session.user.email?.split('@')[0]||'';
+    body=`
+      <p>Verified! Enter your workspace code to join and open your shared worksheet.</p>
+      <form id="joinForm">
+        <label>Your name<input id="accessJoinName" autocomplete="name" value="${esc(suggestedName)}" placeholder="Your display name"></label>
+        <label>Workspace code<input id="accessCode" autocomplete="off" spellcheck="false" required maxlength="12" placeholder="12-character code" class="access-code-input"></label>
+        <button type="submit" class="access-primary" id="joinWorkspaceBtn">Join workspace</button>
+      </form>
+      <p class="access-note">Verified as ${esc(session.user.email)}</p>
+      <button type="button" class="access-link" id="accessSignOut">Use another account</button>
+    `;
+  }else if(accessMode==='signup'){
+    body=`
+      <p>Create your personal account. After email confirmation, sign in and enter the MeowSheet workspace code.</p>
+      <form id="signupForm">
+        <label>Your name<input id="accessName" autocomplete="name" required placeholder="Your name"></label>
+        <label>Email<input id="accessEmail" type="email" autocomplete="email" required value="${esc(otpPendingEmail)}"></label>
+        <label>Password<input id="accessPassword" type="password" autocomplete="new-password" minlength="6" required></label>
+        <label>Confirm password<input id="accessConfirm" type="password" autocomplete="new-password" minlength="6" required></label>
+        <button type="submit" class="access-primary">Create account</button>
+      </form>
+      <div class="access-links-row">
+        <button type="button" class="access-link" id="accessUseOtp">Sign in with 8-digit OTP</button>
+        <button type="button" class="access-link" id="accessSwitch">Already have a password? Sign in</button>
+      </div>
+    `;
+  }else if(accessMode==='signin'){
+    body=`
+      <p>Sign in with your email and password to continue.</p>
+      <form id="signinForm">
+        <label>Email<input id="accessEmail" type="email" autocomplete="email" required value="${esc(otpPendingEmail)}"></label>
+        <label>Password<input id="accessPassword" type="password" autocomplete="current-password" required></label>
+        <button type="submit" class="access-primary">Sign in</button>
+      </form>
+      <div class="access-links-row">
+        <button type="button" class="access-link" id="accessUseOtp">Sign in with 8-digit OTP instead</button>
+        <button type="button" class="access-link" id="accessSwitch">Create password account</button>
+      </div>
+    `;
+  }else if(otpEmailSent){
+    body=`
+      <p>We sent an 8-digit verification code to <strong>${esc(otpPendingEmail)}</strong>. Enter it below to sign in.</p>
+      <form id="otpVerifyForm">
+        <label>8-digit OTP code
+          <input id="accessOtpCode" type="text" inputmode="numeric" autocomplete="one-time-code" maxlength="8" required placeholder="••••••••" class="access-otp-input">
+        </label>
+        <button type="submit" class="access-primary" id="verifyOtpBtn" ${otpVerifying?'disabled':''}>${otpVerifying?'Verifying…':'Verify & Continue'}</button>
+      </form>
+      <div class="access-links-row">
+        <button type="button" class="access-link" id="resendOtpBtn" ${otpSending?'disabled':''}>${otpSending?'Sending…':'Resend 8-digit code'}</button>
+        <button type="button" class="access-link" id="changeOtpEmailBtn">Change email</button>
+      </div>
+    `;
+  }else{
+    body=`
+      <p>Enter your email to receive an 8-digit OTP code and join your shared workspace.</p>
+      <form id="otpRequestForm">
+        <label>Email address<input id="accessEmail" type="email" autocomplete="email" required placeholder="you@example.com" value="${esc(otpPendingEmail)}"></label>
+        <button type="submit" class="access-primary" id="sendOtpBtn" ${otpSending?'disabled':''}>${otpSending?'Sending OTP…':'Send 8-digit OTP'}</button>
+      </form>
+      <div class="access-links-row">
+        <button type="button" class="access-link" id="accessUsePassword">Use password instead</button>
+      </div>
+    `;
+  }
   return `<div class="access-wrap"><div class="access-card"><img class="access-logo" src="assets/gir-icon.png" alt="MeowSheet"><h1>${heading}</h1>${body}${accessError?`<p class="access-error">${esc(accessError)}</p>`:''}</div></div>`;
+}
+async function requestEmailOtp(email){
+  const cleanEmail=String(email||'').trim();
+  if(!cleanEmail){accessError='Please enter your email address';render();return false;}
+  if(!clientApi){accessError='Supabase connection is unavailable';render();return false;}
+  otpSending=true;accessError='';otpPendingEmail=cleanEmail;render();
+  try{
+    const {error}=await clientApi.auth.signInWithOtp({email:cleanEmail,options:{shouldCreateUser:true}});
+    if(error){accessError=error.message;return false;}
+    otpEmailSent=true;
+    return true;
+  }catch(err){
+    accessError=err?.message||'Could not send OTP';
+    return false;
+  }finally{
+    otpSending=false;
+    render();
+    setTimeout(()=>$('#accessOtpCode')?.focus(),40);
+  }
+}
+async function verifyEmailOtp(email,rawToken){
+  const cleanEmail=String(email||otpPendingEmail||'').trim();
+  const token=String(rawToken||'').replace(/\D/g,'');
+  if(!cleanEmail){accessError='Email is missing. Please re-enter your email.';otpEmailSent=false;render();return false;}
+  if(!/^\d{8}$/.test(token)){accessError='Please enter the exact 8-digit OTP code from your email.';render();return false;}
+  if(!clientApi){accessError='Supabase connection is unavailable';render();return false;}
+  otpVerifying=true;otpPendingJoinPrompt=true;accessError='';render();
+  try{
+    const {data:auth,error}=await clientApi.auth.verifyOtp({email:cleanEmail,token,type:'email'});
+    if(error){otpPendingJoinPrompt=false;accessError=error.message;return false;}
+    session=auth?.session||session;
+    otpEmailSent=false;
+    data.settings.workspaceId='';
+    workspaceReady=true;
+    accessError='';
+    save();
+    return true;
+  }catch(err){
+    otpPendingJoinPrompt=false;
+    accessError=err?.message||'Invalid or expired OTP code';
+    return false;
+  }finally{
+    otpVerifying=false;
+    render();
+    setTimeout(()=>$('#accessCode')?.focus(),50);
+  }
 }
 function bindAccess(){
   $('#accessSwitch')?.addEventListener('click',()=>{accessMode=accessMode==='signup'?'signin':'signup';accessError='';render();});
+  $('#accessUsePassword')?.addEventListener('click',()=>{accessMode='signin';otpEmailSent=false;accessError='';render();});
+  $('#accessUseOtp')?.addEventListener('click',()=>{accessMode='otp';otpEmailSent=false;accessError='';render();});
+  $('#changeOtpEmailBtn')?.addEventListener('click',()=>{otpEmailSent=false;accessError='';render();setTimeout(()=>$('#accessEmail')?.focus(),40);});
+  $('#resendOtpBtn')?.addEventListener('click',()=>{requestEmailOtp(otpPendingEmail);});
   $('#accessSignOut')?.addEventListener('click',signOut);
-  $('#signinForm')?.addEventListener('submit',async e=>{e.preventDefault();const email=inputValue('accessEmail'),password=$('#accessPassword').value;const {data:auth,error}=await clientApi.auth.signInWithPassword({email,password});if(error){accessError=error.message;render();return;}session=auth.session;workspaceReady=false;accessError='';render();resolveWorkspace();});
-  $('#signupForm')?.addEventListener('submit',async e=>{e.preventDefault();const email=inputValue('accessEmail'),password=$('#accessPassword').value,name=inputValue('accessName');if(password!==$('#accessConfirm').value){accessError='Passwords do not match';render();return;}const {data:auth,error}=await clientApi.auth.signUp({email,password,options:{data:{display_name:name}}});if(error){accessError=error.message;render();return;}data.settings.displayName=name;save();accessError='';if(auth.session){session=auth.session;workspaceReady=false;render();resolveWorkspace();}else{accessMode='signin';accessError='Account created. Confirm your email, then sign in.';render();}});
-  $('#joinForm')?.addEventListener('submit',async e=>{e.preventDefault();const code=inputValue('accessCode').toUpperCase();const {data:id,error}=await clientApi.rpc('join_gir_workspace',{code,name:data.settings.displayName||session.user.user_metadata?.display_name||'Team member'});if(error){accessError=error.message;render();return;}if(id!==GIR_WORKSPACE_ID){accessError='This code does not match the MeowSheet workspace';render();return;}data.settings.workspaceId=id;workspaceReady=true;accessError='';save();await syncNow();});
+  $('#otpRequestForm')?.addEventListener('submit',async e=>{
+    e.preventDefault();
+    await requestEmailOtp(inputValue('accessEmail'));
+  });
+  $('#otpVerifyForm')?.addEventListener('submit',async e=>{
+    e.preventDefault();
+    await verifyEmailOtp(otpPendingEmail,$('#accessOtpCode')?.value||'');
+  });
+  $('#accessOtpCode')?.addEventListener('input',e=>{
+    const digits=e.target.value.replace(/\D/g,'').slice(0,8);
+    if(e.target.value!==digits)e.target.value=digits;
+  });
+  $('#signinForm')?.addEventListener('submit',async e=>{e.preventDefault();const email=inputValue('accessEmail'),password=$('#accessPassword').value;otpPendingJoinPrompt=false;const {data:auth,error}=await clientApi.auth.signInWithPassword({email,password});if(error){accessError=error.message;render();return;}session=auth.session;workspaceReady=false;accessError='';render();resolveWorkspace();});
+  $('#signupForm')?.addEventListener('submit',async e=>{e.preventDefault();const email=inputValue('accessEmail'),password=$('#accessPassword').value,name=inputValue('accessName');if(password!==$('#accessConfirm').value){accessError='Passwords do not match';render();return;}const {data:auth,error}=await clientApi.auth.signUp({email,password,options:{data:{display_name:name}}});if(error){accessError=error.message;render();return;}data.settings.displayName=name;save();accessError='';if(auth.session){session=auth.session;workspaceReady=false;render();resolveWorkspace();}else{accessMode='otp';otpPendingEmail=email;accessError='Account created. Sign in via OTP or confirm your email.';render();}});
+  $('#joinForm')?.addEventListener('submit',async e=>{
+    e.preventDefault();
+    const code=inputValue('accessCode').toUpperCase();
+    const joinName=inputValue('accessJoinName')||data.settings.displayName||session.user.user_metadata?.display_name||session.user.email?.split('@')[0]||'Team member';
+    if(joinName)data.settings.displayName=joinName;
+    const btn=$('#joinWorkspaceBtn');if(btn){btn.disabled=true;btn.textContent='Joining…';}
+    try{
+      const {data:id,error}=await clientApi.rpc('join_gir_workspace',{code,name:joinName});
+      if(error){accessError=error.message;render();return;}
+      if(id!==GIR_WORKSPACE_ID){accessError='This code does not match the MeowSheet workspace';render();return;}
+      otpPendingJoinPrompt=false;
+      data.settings.workspaceId=id;
+      workspaceReady=true;
+      accessError='';
+      save();
+      render();
+      await syncNow();
+      toast('Joined workspace!');
+    }finally{
+      if(btn){btn.disabled=false;btn.textContent='Join workspace';}
+    }
+  });
 }
 function renderClients() {
   const nav=$('#clientList'), position=nav?.scrollLeft || 0;
@@ -10952,25 +11115,34 @@ async function resolveWorkspace(){
   if(workspaceResolving||!clientApi)return;
   await ensureActiveSession();
   if(!session)return;
+  if(otpPendingJoinPrompt){
+    workspaceReady=true;
+    render();
+    return;
+  }
   workspaceResolving=true;
   try{
     const {data:membership,error}=await clientApi.from('members').select('workspace_id,display_name').eq('workspace_id',GIR_WORKSPACE_ID).eq('user_id',session.user.id).maybeSingle();
     if(error)throw error;
-    if(membership){
+    if(membership && data.settings.workspaceId===GIR_WORKSPACE_ID){
       data.settings.workspaceId=membership.workspace_id;
       if(membership.display_name)data.settings.displayName=membership.display_name;
+      workspaceReady=true;save();render();
+      await syncNow();
+    } else if (membership && !otpPendingJoinPrompt && data.settings.workspaceId!=='') {
+      data.settings.workspaceId=membership.workspace_id;
+      if(membership.display_name)data.settings.displayName=membership.display_name;
+      workspaceReady=true;save();render();
+      await syncNow();
     } else {
-      // Auto-join with known code in background so user never gets prompted
-      const {data:id}=await clientApi.rpc('join_gir_workspace',{code:'9A5FEDC53B0F',name:data.settings.displayName||session.user.user_metadata?.display_name||'Team member'});
-      if(id)data.settings.workspaceId=id;
-      else data.settings.workspaceId=GIR_WORKSPACE_ID;
+      // Prompt the user for the workspace code on new memberships or fresh sign-in after sign-out
+      data.settings.workspaceId='';
+      workspaceReady=true;save();render();
     }
-    workspaceReady=true;save();render();
-    await syncNow();
   }catch(error){
-    // Keep existing workspaceId on network error — NEVER wipe it!
+    // Keep existing workspaceId on network error — NEVER wipe an active workspace!
     workspaceReady=true;
-    if(!data.settings.workspaceId)data.settings.workspaceId=GIR_WORKSPACE_ID;
+    if(!data.settings.workspaceId)data.settings.workspaceId='';
     console.warn('Workspace check note:', error.message);
     render();
   }
@@ -10978,8 +11150,44 @@ async function resolveWorkspace(){
 }
 async function signInDialog() {
   if(!clientApi){toast('Save the Supabase URL and publishable key first');return;}
-  modal('Sign in to Supabase','<p>Use the account created in your Supabase project.</p><div class="field"><label>Email</label><input id="loginEmail" type="email"></div><div class="field"><label>Password</label><input id="loginPassword" type="password"></div>','<div class="modal-actions"><button class="small-btn blue" id="doSignIn">Sign in</button></div>');
-  $('#doSignIn').onclick=async()=>{const {data:auth,error}=await clientApi.auth.signInWithPassword({email:inputValue('loginEmail'),password:$('#loginPassword').value});if(error){toast(error.message);return;}session=auth.session;closeModal();render();if(data.settings.workspaceId)syncNow();else toast('Create or join a workspace in Settings');};
+  modal('Sign in with Email OTP','<p>Enter your email to receive an 8-digit verification code.</p><div class="field"><label>Email</label><input id="loginEmail" type="email" value="'+esc(otpPendingEmail)+'"></div><div class="field" id="loginOtpWrap" style="display:none"><label>8-digit OTP code</label><input id="loginOtpCode" type="text" inputmode="numeric" maxlength="8" placeholder="••••••••" class="access-otp-input"></div><div class="field" id="loginWorkspaceWrap" style="display:none"><label>Workspace code</label><input id="loginWorkspaceCode" maxlength="12" placeholder="12-character code" class="access-code-input"></div>','<div class="modal-actions"><button type="button" class="small-btn" id="doSendModalOtp">Send 8-digit OTP</button><button type="button" class="small-btn blue" id="doVerifyModalOtp" style="display:none">Verify & Continue</button><button type="button" class="small-btn green" id="doJoinModalWorkspace" style="display:none">Join Workspace</button></div>');
+  $('#doSendModalOtp').onclick=async()=>{
+    const email=inputValue('loginEmail');
+    if(!email){toast('Enter your email');return;}
+    const {error}=await clientApi.auth.signInWithOtp({email,options:{shouldCreateUser:true}});
+    if(error){toast(error.message);return;}
+    $('#loginOtpWrap').style.display='';
+    $('#doVerifyModalOtp').style.display='';
+    $('#doSendModalOtp').textContent='Resend OTP';
+    toast('8-digit OTP sent to '+email);
+    $('#loginOtpCode')?.focus();
+  };
+  $('#doVerifyModalOtp').onclick=async()=>{
+    const email=inputValue('loginEmail');
+    const token=String($('#loginOtpCode')?.value||'').replace(/\D/g,'');
+    if(!/^\d{8}$/.test(token)){toast('Enter the 8-digit OTP code');return;}
+    otpPendingJoinPrompt=true;
+    const {data:auth,error}=await clientApi.auth.verifyOtp({email,token,type:'email'});
+    if(error){otpPendingJoinPrompt=false;toast(error.message);return;}
+    session=auth?.session||session;
+    data.settings.workspaceId='';
+    $('#loginWorkspaceWrap').style.display='';
+    $('#doJoinModalWorkspace').style.display='';
+    $('#doVerifyModalOtp').style.display='none';
+    toast('OTP verified! Enter workspace code to join.');
+    $('#loginWorkspaceCode')?.focus();
+  };
+  $('#doJoinModalWorkspace').onclick=async()=>{
+    const code=inputValue('loginWorkspaceCode').toUpperCase();
+    if(!code){toast('Enter the workspace code');return;}
+    const {data:id,error}=await clientApi.rpc('join_gir_workspace',{code,name:data.settings.displayName||session?.user?.email?.split('@')[0]||'Team member'});
+    if(error){toast(error.message);return;}
+    otpPendingJoinPrompt=false;
+    data.settings.workspaceId=id;
+    workspaceReady=true;
+    save();closeModal();render();await syncNow();
+    toast('Joined workspace!');
+  };
 }
 function signUpDialog() {
   if(!clientApi){toast('Save the Supabase URL and publishable key first');return;}
@@ -10994,7 +11202,7 @@ function signUpDialog() {
     toast(session?'Account created. Create your workspace in Settings.':'Check your email to confirm your account, then sign in.');
   };
 }
-async function signOut(){if(clientApi)await clientApi.auth.signOut();session=null;workspaceReady=false;data.settings.workspaceId='';accessMode='signin';save();render();toast('Signed out');}
+async function signOut(){if(clientApi)await clientApi.auth.signOut();session=null;workspaceReady=false;data.settings.workspaceId='';accessMode='otp';otpEmailSent=false;otpPendingEmail='';otpPendingJoinPrompt=false;accessError='';save();render();toast('Signed out');}
 async function createWorkspace(){if(!clientApi||!session){toast('Sign in first');return;}if(data.settings.workspaceId){toast('Already in a workspace');return;}const id=uid(),code=crypto.randomUUID().replaceAll('-','').slice(0,12).toUpperCase();const {error}=await clientApi.from('workspaces').insert({id,owner_id:session.user.id,name:'GIR Studio',join_code:code,business:data.settings.seller});if(error){toast(error.message);return;}const m=await clientApi.from('members').insert({workspace_id:id,user_id:session.user.id,display_name:data.settings.displayName,avatar_data:data.settings.avatarData||''});if(m.error){toast(m.error.message);return;}data.settings.workspaceId=id;data.settings.joinCode=code;save();render();await syncNow();toast('Workspace created. Share code '+code);}
 function joinDialog(){if(!clientApi||!session){toast('Sign in first');return;}modal('Join a workspace','<p>Enter the code shown on the first PC in Settings.</p><div class="field"><label>Workspace code</label><input id="joinCode" maxlength="12"></div>','<div class="modal-actions"><button class="small-btn blue" id="doJoin">Join workspace</button></div>');$('#doJoin').onclick=async()=>{const {data:id,error}=await clientApi.rpc('join_workspace',{code:inputValue('joinCode'),name:data.settings.displayName});if(error){toast(error.message);return;}data.settings.workspaceId=id;save();closeModal();if(data.settings.avatarData)await clientApi.from('members').update({avatar_data:data.settings.avatarData}).eq('workspace_id',id).eq('user_id',session.user.id);await syncNow();toast('Joined workspace');};}
 function isSheetCellEditing() {

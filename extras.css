@@ -302,6 +302,9 @@ table.sheet input.editing{user-select:text}
 .access-link{border:0;background:transparent;color:#167947;font-size:11px;font-weight:750;padding:6px}
 .access-card .access-error{border-radius:7px;background:#fff1e7;color:#9a5b30;padding:10px;margin:10px 0 0;text-align:left}
 .access-card .access-note{margin:0;color:#84978a}
+.access-links-row{display:flex;justify-content:center;gap:12px;flex-wrap:wrap;margin-top:2px}
+.access-otp-input{text-align:center;font-family:'Cascadia Mono','Consolas',monospace;font-size:22px!important;font-weight:800;letter-spacing:7px;height:48px!important}
+.access-code-input{text-transform:uppercase;font-family:'Cascadia Mono','Consolas',monospace;font-weight:700;letter-spacing:2px}
 
 /* Compact, clearly separated navigation. */
 .tabs-header{position:relative;display:flex;align-items:center;justify-content:center;background:#fff;border-bottom:1px solid #dce5df;height:51px;flex:none;padding:0 14px}

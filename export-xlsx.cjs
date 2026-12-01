@@ -686,7 +686,17 @@ function buildExcelWorkbook(payload = {}) {
 
 module.exports = {
   buildExcelWorkbook,
+  buildSummarySheet,
+  buildClientSheet,
+  buildWorksheetXml,
+  createSharedStrings,
+  stylesXml,
+  statusStyle,
+  trackWidths,
+  buildZip,
   sanitizeSheetName,
   colLetter,
-  escXml
+  escXml,
+  numVal,
+  STYLES
 };

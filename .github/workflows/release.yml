@@ -33,6 +33,7 @@ jobs:
       - run: node tests/test_two_way_sync_reliability.cjs
       - run: node tests/test_rentals_management.cjs
       - run: node tests/test_rentals_whatsapp_and_expenses.cjs
+      - run: node tests/test_otp_login_and_workspace_join.cjs
       - run: node tests/test_import_stage.cjs
       - run: node tests/test_financials.cjs
       - run: node tests/test_receipts.cjs
@@ -63,4 +64,4 @@ jobs:
           $base = "release/MeowSheet-$version-Setup.exe"
           $assets = @($base, "$base.blockmap", 'release/latest.yml')
           foreach ($asset in $assets) { if (!(Test-Path -LiteralPath $asset)) { throw "Missing release asset: $asset" } }
-          gh release create '${{ github.ref_name }}' @assets --verify-tag --title 'MeowSheet ${{ github.ref_name }}' --notes 'MeowSheet ${{ github.ref_name }}: Simplify Rentals UI, remove redundant standard catalog rate field in booking modal, fix permanent equipment item deletion, and ensure two-way Rentals sync.'
+          gh release create '${{ github.ref_name }}' @assets --verify-tag --title 'MeowSheet ${{ github.ref_name }}' --notes 'MeowSheet ${{ github.ref_name }}: Add 8-digit Email OTP login and post-verification workspace code join flow.'
