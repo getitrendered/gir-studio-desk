@@ -1021,8 +1021,19 @@ function groupTotalValue(kind, group, items) {
   }
   return { agreed: false, total, paid };
 }
+function groupQuantityProgress(items) {
+  let completed = 0;
+  let total = 0;
+  for (const item of items) {
+    if (item.status === 'discarded') continue;
+    const quantity = item.quantity == null || item.quantity === '' ? 1 : Math.max(0, num(item.quantity));
+    total += quantity;
+    if (item.status === 'sent' || item.status === 'paid') completed += quantity;
+  }
+  const format = value => value.toLocaleString('en-IN', { maximumFractionDigits: 8 });
+  return `${format(completed)}/${format(total)} complete`;
+}
 function groupHeader(kind,group,items) {
-  const done=items.filter(i=>['sent','paid'].includes(i.status)).length;
   const active=items.filter(i=>i.status!=='discarded');
   const folded=collapsedGroups.has(kind+':'+group.id);
   const gVal=groupTotalValue(kind,group,items);
@@ -1052,7 +1063,7 @@ function groupHeader(kind,group,items) {
     <button class="group-deal-btn" data-group-deal="${kind}:${group.id}" title="Make or edit group deal">${gVal.agreed ? 'Edit deal' : 'Group deal'}</button>
     <button class="group-date-btn" data-group-paid-date="${kind}:${group.id}" title="Set or modify payment date for this group">Paid date</button>
   `;
-  return `<tr class="sheet-group-header ${kind} ${isPaid ? 'is-paid-group-row' : ''}" data-sheet-group="${kind}:${group.id}"><td colspan="11"><div class="group-heading"><button data-group-collapse="${kind}:${group.id}" aria-expanded="${!folded}"><svg class="group-chevron ${folded?'collapsed':''}" viewBox="0 0 16 16" fill="none" aria-hidden="true"><path d="m3.5 5.75 4.5 4.5 4.5-4.5" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"/></svg><strong>${esc(group.label)}</strong><span>${done}/${active.length} complete${detail}</span></button><span class="group-status ${status.toLowerCase().replaceAll(' ','-')}">${status}</span>${paidSeal}${actionButtons}${kind==='project'?`<button class="group-add" data-group-add="${group.id}" title="Add work under this project">＋ Row</button>`:''}<button class="group-rename" data-group-rename="${kind}:${group.id}" title="Rename group">Rename</button><button class="group-ungroup" data-group-ungroup="${kind}:${group.id}" title="Ungroup (keep rows, remove group)">Ungroup</button></div></td></tr>`;
+  return `<tr class="sheet-group-header ${kind} ${isPaid ? 'is-paid-group-row' : ''}" data-sheet-group="${kind}:${group.id}"><td colspan="11"><div class="group-heading"><button data-group-collapse="${kind}:${group.id}" aria-expanded="${!folded}"><svg class="group-chevron ${folded?'collapsed':''}" viewBox="0 0 16 16" fill="none" aria-hidden="true"><path d="m3.5 5.75 4.5 4.5 4.5-4.5" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"/></svg><strong>${esc(group.label)}</strong><span>${groupQuantityProgress(items)}${detail}</span></button><span class="group-status ${status.toLowerCase().replaceAll(' ','-')}">${status}</span>${paidSeal}${actionButtons}${kind==='project'?`<button class="group-add" data-group-add="${group.id}" title="Add work under this project">＋ Row</button>`:''}<button class="group-rename" data-group-rename="${kind}:${group.id}" title="Rename group">Rename</button><button class="group-ungroup" data-group-ungroup="${kind}:${group.id}" title="Ungroup (keep rows, remove group)">Ungroup</button></div></td></tr>`;
 }
 function groupStatus(items){const active=items.filter(i=>i.status!=='discarded');if(!active.length)return 'Discarded';if(active.every(i=>i.status==='paid'))return 'Paid';if(active.every(i=>['sent','paid'].includes(i.status)))return 'Sent';if(active.some(i=>['working','changes'].includes(i.status)))return 'Working';return 'Pending';}
 function updateGroupHeaderDOM(item) {
@@ -1064,14 +1075,12 @@ function updateGroupHeaderDOM(item) {
     const headerRow = document.querySelector(`[data-sheet-group="${kind}:${group.id}"]`);
     if (!headerRow) continue;
     const items = (data.items || []).filter(i => (kind === 'project' ? i.projectGroupId : i.groupId) === group.id);
-    const active = items.filter(i => i.status !== 'discarded');
-    const done = items.filter(i => ['sent', 'paid'].includes(i.status)).length;
     const gVal = groupTotalValue(kind, group, items);
     let detail = '';
     if (gVal.agreed) { detail = ` · <span class="group-header-deal-link" data-group-deal="${kind}:${group.id}" title="Click to edit agreed deal amount" style="cursor:pointer; text-decoration:underline dashed; text-underline-offset:3px;">Agreed ${money(gVal.total)} ✏️</span>`; }
     else if (gVal.total > 0) { detail = gVal.paid > 0 && gVal.paid < gVal.total ? ` · Total ${money(gVal.total)} (${money(gVal.paid)} paid)` : ` · Total ${money(gVal.total)}`; }
     const span = headerRow.querySelector('[data-group-collapse] span');
-    if (span) span.innerHTML = `${done}/${active.length} complete${detail}`;
+    if (span) span.innerHTML = `${groupQuantityProgress(items)}${detail}`;
   }
 }
 function blankRowHtml(order) {

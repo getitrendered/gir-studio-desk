@@ -248,4 +248,27 @@ console.log('Testing Group Deals and Total Amount Display...');
   console.log('✓ Test 6: Undo cleanly reverts deal group conversion back to project group');
 }
 
+// Worksheet progress is quantity-weighted on initial render and on an inline edit.
+{
+  const ctx = setupTestEnvironment();
+  const group = ctx.data.projectGroups[0];
+  const rows = ctx.data.items.filter(item => item.projectGroupId === group.id);
+  Object.assign(rows[0], { quantity: 10, status: 'sent' });
+  Object.assign(rows[1], { quantity: 2.5, status: 'working' });
+  Object.assign(rows[2], { quantity: 80, status: 'discarded' });
+  ctx.data.items.push({ id: 'zero-qty', projectGroupId: group.id, quantity: 0, status: 'pending' });
+  const items = ctx.data.items.filter(item => item.projectGroupId === group.id);
+  assert(ctx.groupHeader('project', group, items).includes('10/12.5 complete'));
+  const inline = { innerHTML: '' };
+  ctx.document = { querySelector: () => ({ querySelector: () => inline }) };
+  ctx.updateGroupHeaderDOM(rows[1]);
+  assert.equal(inline.innerHTML, '10/12.5 complete · Total ₹6,000');
+  rows[1].quantity = 4;
+  rows[1].quotedTotal = 12000;
+  ctx.updateGroupHeaderDOM(rows[1]);
+  assert.equal(inline.innerHTML, '10/14 complete · Total ₹15,000');
+  assert(ctx.groupHeader('project', group, items).includes(inline.innerHTML));
+  console.log('✓ Worksheet progress counts quantities on render and after inline changes');
+}
+
 console.log('\nALL GROUP DEALS AND TOTAL AMOUNT TESTS PASSED! 🎉');
